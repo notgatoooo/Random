@@ -79,4 +79,4 @@ This file was Obfuscated using the Maufuscator Obfuscator.
 NOTE: THIS IS A TESTING VERSION! DO NOT USE IT!!!!! <- READ!!!!!!!!!!
 ]=]
 
-loadstring(game:HttpGetAsync("https://pastefy.app/yI9mJKGo/raw"))()
+loadstring(game:HttpGetAsync("https://pastefy.app/nOnpMI7z/raw"))()
