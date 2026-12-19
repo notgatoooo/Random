@@ -159,13 +159,13 @@ end)
 local function getOpenPads()
 	local open = {}
 	local lobby = workspace:FindFirstChild("Lobby")
-	local folder = lobby and lobby:FindFirstChild("VotePads")
+	local folder = lobby and lobby:FindFirstChild("VotePads", true)
 	if not folder then
 		return open
 	end
 	for _, name in ipairs(PAD_NAMES) do
 		local pad = folder:FindFirstChild(name)
-		local trigger = pad and pad:FindFirstChild("Pad")
+		local trigger = pad and (pad:FindFirstChild("Pad") or pad:FindFirstChildWhichIsA("BasePart"))
 		local gui = pad and pad:FindFirstChild("VoteInfoGui")
 		local container = gui and gui:FindFirstChild("Container")
 		local label = container and container:FindFirstChild("MapName")
@@ -209,11 +209,6 @@ local readyChar, readyTime = player.Character, 0
 local target, targetMode = nil, 0
 
 local function step()
-    local mode = mode
-    local target = target
-    local targetMode = targetMode
-    local twait = twait
-    
 	if mode == 0 then
 		return 0.1
 	end
@@ -234,13 +229,12 @@ local function step()
 	if maxVotes > 0 and votes >= maxVotes then
 		return 0.1
 	end
-	
 
 	local char = player.Character
 	if not char then
 		return 0.05
 	end
-	
+
 	local now = os.clock()
 
 	if char == votedChar then
