@@ -1,13 +1,13 @@
--- Hello!
-
-if not odh_shared_plugins then game.Players.LocalPlayer:Kick("wrong env!") end
+if not odh_shared_plugins then return end
 
 local shared = odh_shared_plugins
+
+local CollectionService = game:GetService("CollectionService")
+local RunService = game:GetService("RunService")
 
 local tab = shared.CreateTab("Minecraftizer", "/notgatoooo/Random/refs/heads/main/Assets/mc")
 local Minecraftizer = tab:AddSection("Minecraftizer", "MADE BY GATO 😎")
 
--- Maybe unupdated idk
 local materialTextures = {
     [Enum.Material.Asphalt] = "rbxassetid://10777285622",
     [Enum.Material.Basalt] = "rbxassetid://10777285622",
@@ -40,58 +40,100 @@ local materialTextures = {
     [Enum.Material.WoodPlanks] = "rbxassetid://8676581022",
 }
 
-local faces = Enum.NormalId:GetEnumItems()
+local TAG = "MCTexture"
+local FRAME_BUDGET = 0.002 
+local FACES = Enum.NormalId:GetEnumItems()
+
 local enabled = false
-local connection = nil
+local queue, head, tail = {}, 1, 0
+local worker, listener
 
 local function applyTexture(part)
-    if not enabled or not part:IsA("BasePart") or part.Transparency >= 0.99 then return end
-    local id = materialTextures[part.Material]
-    if not id or part:FindFirstChild("MCTexture") then return end
+    if part.Transparency >= 0.99 or not part:IsDescendantOf(workspace) then return end
 
-    for _, face in ipairs(faces) do
+    local id = materialTextures[part.Material]
+    if not id or part:FindFirstChild(TAG) then return end
+
+    local color = part.Color
+    for _, face in ipairs(FACES) do
         local texture = Instance.new("Texture")
-        texture.Name = "MCTexture"
+        texture.Name = TAG
         texture.Texture = id
         texture.Face = face
         texture.StudsPerTileU = 4
         texture.StudsPerTileV = 4
-        texture.Color3 = part.Color
+        texture.Color3 = color
         texture.Parent = part
+    end
+    CollectionService:AddTag(part, TAG)
+end
+
+local function removeTexture(part)
+    for _, child in ipairs(part:GetChildren()) do
+        if child.Name == TAG and child:IsA("Texture") then
+            child:Destroy()
+        end
+    end
+    CollectionService:RemoveTag(part, TAG)
+end
+
+local function clearQueue()
+    table.clear(queue)
+    head, tail = 1, 0
+    if worker then
+        worker:Disconnect()
+        worker = nil
     end
 end
 
-local function removeTextures()
-    for _, obj in ipairs(workspace:GetDescendants()) do
-        if obj:IsA("Texture") and (obj.Name == "MCTexture" or (obj.Texture and obj.Texture:find("rbxassetid://", 1, true))) then
-            obj:Destroy()
-        end
+local function processQueue()
+    local handler = enabled and applyTexture or removeTexture
+    local deadline = os.clock() + FRAME_BUDGET
+
+    while head <= tail do
+        local part = queue[head]
+        queue[head] = nil
+        head += 1
+        handler(part)
+
+        if os.clock() >= deadline then return end
     end
+
+    clearQueue()
+end
+
+local function enqueue(object)
+    if not object:IsA("BasePart") then return end
+
+    tail += 1
+    queue[tail] = object
+    worker = worker or RunService.Heartbeat:Connect(processQueue)
 end
 
 local function start()
+    if enabled then return end
     enabled = true
-    for _, part in ipairs(workspace:GetDescendants()) do
-        applyTexture(part)
-    end
-    if not connection then
-        connection = workspace.DescendantAdded:Connect(function(part)
-            task.defer(applyTexture, part)
-        end)
+    clearQueue()
+
+    listener = workspace.DescendantAdded:Connect(enqueue)
+    for _, object in ipairs(workspace:GetDescendants()) do
+        enqueue(object)
     end
 end
 
 local function stop()
+    if not enabled then return end
     enabled = false
-    if connection then
-        connection:Disconnect()
-        connection = nil
+    clearQueue()
+
+    listener:Disconnect()
+    listener = nil
+    for _, part in ipairs(CollectionService:GetTagged(TAG)) do
+        enqueue(part)
     end
-    removeTextures()
 end
 
-local toggle
-toggle = Minecraftizer:AddToggle("Auto Apply", function(state)
+local toggle = Minecraftizer:AddToggle("Auto Apply", function(state)
     if state then
         start()
     else
