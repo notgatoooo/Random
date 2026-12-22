@@ -1,12 +1,15 @@
-if not odh_shared_plugins then return end
-
-local shared = odh_shared_plugins
+--this code is a mess
+if mspaint then
+    mspaint.AddonInfo = {
+        Name = "Minecraftizer",
+        Title = "Minecraftizer",
+        Description = "Minecraft textures :)",
+        Game = "*",
+    }
+elseif not odh_shared_plugins then return end
 
 local CollectionService = game:GetService("CollectionService")
 local RunService = game:GetService("RunService")
-
-local tab = shared.CreateTab("Minecraftizer", "/notgatoooo/Random/refs/heads/main/Assets/mc")
-local Minecraftizer = tab:AddSection("Minecraftizer", "MADE BY GATO 😎")
 
 local materialTextures = {
     [Enum.Material.Asphalt] = "rbxassetid://10777285622",
@@ -46,13 +49,39 @@ local materialTextures = {
     [Enum.Material.RoofShingles] = "rbxassetid://10777285622",
 }
 
-local TAG = "MCTexture"
-local FRAME_BUDGET = 0.002 
+local TAG = "__MCFT-thing"
+--local DEBUG = true
+local FRAME_BUDGET = 0.002
 local FACES = Enum.NormalId:GetEnumItems()
 
 local enabled = false
 local queue, head, tail = {}, 1, 0
 local worker, listener
+
+local report = function() end
+
+if DEBUG and mspaint then
+    local ok, uPrint = pcall(function()
+        return loadstring(game:HttpGet("https://raw.githubusercontent.com/notgatoooo/Random/refs/heads/main/M/C/ColoredP.lua"))()
+    end)
+
+    if ok then
+        local template = '<font color="#A0522D">Minecraftizer</font> <font color="#55FF55">Debug Statistics</font>\n    Parts Applied: %s\n    Currently Applying Part: %s'
+        local log = uPrint.log(template:format(0, "None"))
+        local lastReport = 0
+
+        report = function(part, force)
+            local now = os.clock()
+            if not force and now - lastReport < 0.25 then return end
+            lastReport = now
+
+            local name = part and part:GetFullName():gsub("&", "&amp;"):gsub("<", "&lt;"):gsub(">", "&gt;") or "None"
+            log:Set(template:format(#CollectionService:GetTagged(TAG), name))
+        end
+    else
+        warn("Minecraftizer debug failed to load:", uPrint)
+    end
+end
 
 local function applyTexture(part)
     if part.Transparency >= 0.99 or not part:IsDescendantOf(workspace) then return end
@@ -101,11 +130,13 @@ local function processQueue()
         queue[head] = nil
         head += 1
         handler(part)
+        report(enabled and part or nil)
 
         if os.clock() >= deadline then return end
     end
 
     clearQueue()
+    report(nil, true)
 end
 
 local function enqueue(object)
@@ -139,16 +170,49 @@ local function stop()
     end
 end
 
-local toggle = Minecraftizer:AddToggle("Auto Apply", function(state)
-    if state then
-        start()
-    else
-        stop()
+if mspaint then
+    local toggle = mspaint.Groupbox:AddToggle("MinecraftizerEnabled", {
+        Text = "Auto Apply",
+        Default = false,
+        Callback = function(state)
+            if state then
+                start()
+            else
+                stop()
+            end
+        end,
+    })
+
+    toggle:AddKeyPicker("MinecraftizerKeybind", {
+        Text = "Minecraftizer",
+        Default = "O",
+        Mode = "Toggle",
+        SyncToggleState = true,
+    })
+
+    local library = mspaint.Library or Library
+    if library and library.OnUnload then
+        library:OnUnload(stop)
     end
-end)
 
-Minecraftizer:AddKeybind("Toggle Keybind", "O", function()
+    toggle:SetValue(true)
+else
+    local shared = odh_shared_plugins
+
+    local tab = shared.CreateTab("Minecraftizer", "/notgatoooo/Random/refs/heads/main/Assets/mc")
+    local Minecraftizer = tab:AddSection("Minecraftizer", "MADE BY GATO 😎")
+
+    local toggle = Minecraftizer:AddToggle("Auto Apply", function(state)
+        if state then
+            start()
+        else
+            stop()
+        end
+    end)
+
+    Minecraftizer:AddKeybind("Toggle Keybind", "O", function()
+        toggle()
+    end)
+
     toggle()
-end)
-
-toggle()
+end
