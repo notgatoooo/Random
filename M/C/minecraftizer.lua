@@ -38,6 +38,12 @@ local materialTextures = {
     [Enum.Material.Snow] = "rbxassetid://11108881974",
     [Enum.Material.Wood] = "rbxassetid://8676581022",
     [Enum.Material.WoodPlanks] = "rbxassetid://8676581022",
+    [Enum.Material.ClayRoofTiles] = "rbxassetid://10777285622",
+    [Enum.Material.CorrodedMetal] = "rbxassetid://138437553292288",
+    [Enum.Material.Limestone] = "rbxassetid://13500833560",
+    [Enum.Material.Pebble] = "rbxassetid://18401162490",
+    [Enum.Material.Plaster] = "rbxassetid://98662295922306",
+    [Enum.Material.RoofShingles] = "rbxassetid://10777285622",
 }
 
 local TAG = "MCTexture"
