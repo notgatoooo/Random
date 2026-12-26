@@ -1,1 +1,3437 @@
+local LIBRARY_URL = "https://raw.githubusercontent.com/notgatoooo/Ubun-LuaU/refs/heads/main/src/library.lua"
 
+local singleton = rawget(getgenv(), "__skidafAutoFarmStandalone")
+if singleton then return singleton end
+
+local UbunLuaU = loadstring(game:HttpGet(LIBRARY_URL))()
+
+local Window = UbunLuaU:CreateWindow({
+	Title = "skidaf",
+	SubTitle = "Murder Mystery 2",
+	Size = UDim2.fromOffset(620, 480),
+	Theme = "Ubuntu Dark",
+	Accent = Color3.fromRGB(229, 73, 99),
+	ToggleKey = Enum.KeyCode.RightControl,
+	Folder = "skidaf",
+	PlayerInfo = true,
+	NotificationPosition = "Top",
+})
+
+local env = getfenv()
+local http = game:GetService("HttpService")
+local players = game:GetService("Players")
+local workspace = game:GetService("Workspace")
+local runService = game:GetService("RunService")
+local storage = game:GetService("ReplicatedStorage")
+local collection = game:GetService("CollectionService")
+local globals = env.getgenv()
+local clock = env.os.clock
+local tickNow = env.tick
+local floor = math.floor
+local clamp = math.clamp
+local insert = table.insert
+local remove = table.remove
+local clear = table.clear
+local find = table.find
+local pcallFn = pcall
+local rawgetFn = rawget
+local tonumberFn = tonumber
+local tostringFn = tostring
+local taskSpawn = task.spawn
+local taskWait = task.wait
+local taskDelay = task.delay
+local taskDefer = task.defer
+local instNew = env.Instance.new
+local vec3 = env.Vector3.new
+local V3_ZERO = env.Vector3.zero
+local set3DRendering = type(runService.Set3dRenderingEnabled) == "function"
+	and function(enabled) runService:Set3dRenderingEnabled(enabled) end or nil
+local setFpsCap = type(env.setfpscap) == "function" and env.setfpscap
+	or type(env.syn) == "table" and type(env.syn.set_fps_cap) == "function" and env.syn.set_fps_cap or nil
+local getFpsCap = type(env.getfpscap) == "function" and env.getfpscap or nil
+local settingsFile = "skidaf_config.json"
+local connections = {}
+local alive = true
+
+local defaults = {
+	farm = {method = "Under Map", speed = 21, fastSpeed = 24, tpSpeed = 25, tpDelay = 3,
+		rejoin = false, zShoot = false, zKill = false, zFling = false},
+	boxes = {},
+}
+
+local settings = defaults
+pcall(function()
+	if env.isfile and env.isfile(settingsFile) then
+		local decoded = http:JSONDecode(env.readfile(settingsFile))
+		if type(decoded) == "table" then
+			if type(decoded.farm) == "table" then
+				for key, value in pairs(defaults.farm) do
+					if decoded.farm[key] == nil then decoded.farm[key] = value end
+				end
+				settings.farm = decoded.farm
+			end
+			if type(decoded.boxes) == "table" then settings.boxes = decoded.boxes end
+		end
+	end
+end)
+
+local saving = false
+local function saveSettings()
+	if saving then return end
+	saving = true
+	task.defer(function()
+		saving = false
+		pcall(function()
+			if env.writefile then env.writefile(settingsFile, http:JSONEncode(settings)) end
+		end)
+	end)
+end
+
+local function store(table, key, value)
+	table[key] = value
+	saveSettings()
+end
+
+local function connect(signal, callback)
+	local connection = signal:Connect(callback)
+	connections[#connections + 1] = connection
+	return connection
+end
+
+local function notify(title, kind)
+	UbunLuaU:Notify({
+		Title = title,
+		Type = kind == "error" and "Error" or kind == "success" and "Success" or kind == "warning" and "Warning" or "Info",
+		Duration = 3,
+	})
+end
+
+local function escape(value)
+	return (tostring(value):gsub("&", "&amp;"):gsub("<", "&lt;"):gsub(">", "&gt;"))
+end
+
+local function section(tab, title, description)
+	return tab:AddSection(title, {Description = description})
+end
+
+local function stats(tab, title, names)
+	local owner = section(tab, title)
+	local rows = {}
+	for _, name in ipairs(names) do
+		local row = owner:AddLabel("<b>" .. name .. ":</b> -")
+		row._name = name
+		rows[name] = row
+	end
+	return rows
+end
+
+local function setRow(row, value)
+	row:SetText("<b>" .. row._name .. ":</b> " .. escape(value))
+end
+
+local function toggle(owner, flag, title, description, default, callback)
+	return owner:AddToggle("AF_" .. flag, {
+		Title = title,
+		Description = description,
+		Default = default == true,
+		Callback = callback,
+	})
+end
+
+local function slider(owner, flag, title, minimum, maximum, default, decimals, suffix, callback)
+	return owner:AddSlider("AF_" .. flag, {
+		Title = title,
+		Min = minimum,
+		Max = maximum,
+		Default = default,
+		Increment = 10 ^ -(decimals or 0),
+		Suffix = suffix or "",
+		Callback = callback,
+	})
+end
+
+local function dropdown(owner, flag, title, options, default, callback)
+	local labels, codes = {}, {}
+	for index, option in ipairs(options) do
+		labels[index] = option.label
+		codes[option.label] = option.code
+	end
+	local selected = labels[1]
+	for _, option in ipairs(options) do
+		if option.code == default then selected = option.label; break end
+	end
+	return owner:AddDropdown("AF_" .. flag, {
+		Title = title,
+		Values = labels,
+		Default = selected,
+		Callback = function(label) callback(codes[label]) end,
+	})
+end
+
+local function button(owner, title, description, callback, style)
+	return owner:AddButton({
+		Title = title,
+		Description = description,
+		Style = style,
+		Callback = callback,
+	})
+end
+
+local watchedDrops = false
+local dropParts = {}
+local function findDrop()
+	if not watchedDrops then
+		watchedDrops = true
+		connect(workspace.DescendantAdded, function(object)
+			if object.Name == "GunDrop" and object:IsA("BasePart") then dropParts[object] = true end
+		end)
+		for _, object in ipairs(workspace:GetDescendants()) do
+			if object.Name == "GunDrop" and object:IsA("BasePart") then dropParts[object] = true end
+		end
+	end
+	for drop in pairs(dropParts) do
+		if drop.Parent and drop.Name == "GunDrop" and drop:IsDescendantOf(workspace) then return drop end
+		dropParts[drop] = nil
+	end
+	return nil
+end
+
+local RoleData = {}
+
+function RoleData.infer(player)
+	local character = player.Character
+	if not character then return end
+
+	for _, tool in ipairs(character:GetChildren()) do
+		if not tool:IsA("Tool") then
+			continue
+		end
+
+		local name = string.lower(tool.Name)
+		if string.find(name, "knife", 1, true) then return "Murderer" end
+		if string.find(name, "gun", 1, true) then return "Sheriff" end
+	end
+end
+
+function RoleData.source(context)
+	local state = context.state
+	if state.source then return state.source end
+
+	local storage = context.storage
+	local function fromFolder(folder)
+		return RoleData._load(context.environment, folder and folder:FindFirstChild("CurrentRoundClient"))
+	end
+
+	state.source = fromFolder(storage:FindFirstChild("Modules"))
+		or RoleData._load(context.environment, storage:FindFirstChild("CurrentRoundClient"))
+		or fromFolder(storage:FindFirstChild("Client"))
+
+	if state.source then return state.source end
+
+	local modules = storage:FindFirstChild("Modules")
+	local client = modules and modules:FindFirstChild("Client")
+	state.source = fromFolder(client)
+
+	return state.source
+end
+
+function RoleData.refresh(context)
+	local state = context.state
+	local source = RoleData.source(context)
+
+	if source then
+		local ok, roles = pcallFn(function() return source.GetLatestPlayerData() end)
+		if ok and type(roles) == "table" then state.roles = roles end
+		return
+	end
+
+	local roles = {}
+	for _, player in ipairs(context.players:GetPlayers()) do
+		local role = RoleData.infer(player)
+		if not role then
+			continue
+		end
+
+		local character = player.Character
+		local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+		local dead = humanoid and humanoid.Health <= 0 or false
+		roles[player.Name] = {Role = role, Dead = dead, Killed = false}
+	end
+
+	state.roles = roles
+end
+
+function RoleData._load(environment, module)
+	if not module or not module:IsA("ModuleScript") then return end
+
+	local ok, source = pcallFn(environment.require, module)
+	if not ok or type(source) ~= "table" or type(source.GetLatestPlayerData) ~= "function" then return end
+
+	return source
+end
+
+local RoleCache = {}
+
+function RoleCache.create(context)
+	local environment = context.environment
+	local state = context.state
+	state.refreshing = false
+	state.lastRefresh = 0
+
+	return function()
+		if not state.refreshing and clock() - state.lastRefresh >= 0.25 then
+			state.refreshing = true
+			taskSpawn(function()
+				pcallFn(context.refresh)
+				state.lastRefresh = clock()
+				state.refreshing = false
+			end)
+		end
+
+		return state.roles
+	end
+end
+
+function RoleData.create(context)
+	local state = {roles = {}}
+	local data = {environment = context.environment, storage = context.storage, players = context.players, state = state}
+	local getRoles = RoleCache.create({
+		environment = context.environment, state = state,
+		refresh = function() RoleData.refresh(data) end,
+	})
+
+	return getRoles, state
+end
+
+local roleState = {roles = {}}
+local roles = RoleData.create({environment = env, storage = storage, players = players, state = roleState})
+
+local context = {
+	environment = env,
+	configuration = settings,
+	translation = {tr = function(text) return text end},
+	workspace = workspace,
+	players = players,
+	player = players.LocalPlayer,
+	roles = roles,
+	drops = {findDrop = findDrop},
+	collection = collection,
+	storage = storage,
+	http = http,
+	guiService = game:GetService("GuiService"),
+	coreGui = game:GetService("CoreGui"),
+	teleport = game:GetService("TeleportService"),
+	runService = runService,
+	connect = connect,
+	isAlive = function() return alive and not UbunLuaU.Unloaded end,
+}
+
+local coinTab = Window:AddTab({Title = "Coin"})
+local eventTab = Window:AddTab({Title = "Event"})
+local roleTab = Window:AddTab({Title = "Role"})
+local boxTab = Window:AddTab({Title = "Boxes"})
+local webhookTab = Window:AddTab({Title = "Webhook"})
+
+local AimTarget = {}
+
+function AimTarget.murderer(context, roles)
+	local globals = context.environment.getgenv and globals
+	local duel = globals and rawgetFn(globals, "__skidafDuel")
+	if duel and duel.on and duel.pick then return duel.pick() end
+	for _, player in context.players:GetPlayers() do
+		local role = roles[player.Name]
+		if player == context.player or not role or role.Role ~= "Murderer" or role.Dead == true or role.Killed == true then continue end
+		local character = player.Character
+		local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+		if humanoid and humanoid.Health > 0 and character:FindFirstChild("HumanoidRootPart") then return player, character end
+	end
+	return nil
+end
+
+local SheriffRuntime = {}
+
+function SheriffRuntime.gun(context)
+	local character = context.player.Character
+	local equipped = character and character:FindFirstChild("Gun")
+	if equipped then return equipped end
+	local backpack = context.player:FindFirstChild("Backpack")
+	return backpack and backpack:FindFirstChild("Gun") or nil
+end
+
+local FarmState = {}
+local FARM_ROLES = {Zombie = true, Survivor = true, Vampire = true, Hunter = true, Villager = true, Freezer = true, Runner = true}
+local FARM_OPTIONS = {"respawnOnFull", "antiFling", "avoidMurder", "autoFling", "killAura", "pickGun", "shootOnFull",
+	"skidafShootDone", "flingMurderDone", "piercerBullet", "disable3D", "capFps"}
+
+function FarmState.create(context)
+	local state = {enabled = false, round = false, active = false, session = 0, total = 0, rate = 0,
+		respawnOnFull = false, antiFling = false, avoidMurder = false, autoFling = false, killAura = false,
+		pickGun = false, shootOnFull = false, skidafShootDone = false, flingMurderDone = false, piercerBullet = true, disable3D = false, capFps = false,
+		fpsCap = 30, collected = {}, full = {}, skipped = {}, containers = {}, containersAt = 0,
+		bagItems = {}, bagAt = 0, coinsStarted = 0, knownRound = false, forcedFull = false,
+		coinFilter = "All", maxBag = 40, lastKind = "SnowToken"}
+	local environment = context.environment
+	pcallFn(function()
+		if not environment.isfile or not environment.readfile or not environment.isfile("skidafMM2_config.json") then return end
+		local saved = context.http:JSONDecode(environment.readfile("skidafMM2_config.json"))
+		if type(saved) ~= "table" then return end
+		for _, key in FARM_OPTIONS do if type(saved[key]) == "boolean" then state[key] = saved[key] end end
+		if type(saved.totalCoins) == "number" then state.total = saved.totalCoins end
+		if saved.coinFilter == "All" or saved.coinFilter == "SnowToken" or saved.coinFilter == "Coin" then state.coinFilter = saved.coinFilter end
+		if type(saved.fpsCap) == "number" then state.fpsCap = clamp(floor(saved.fpsCap), 5, 240) end
+	end)
+	return state
+end
+
+function FarmState.save(context, state)
+	if type(context.environment.writefile) ~= "function" then return end
+	pcallFn(function()
+		local saved = {totalCoins = state.total, coinFilter = state.coinFilter, fpsCap = state.fpsCap}
+		for _, key in FARM_OPTIONS do saved[key] = state[key] end
+		context.environment.writefile("skidafMM2_config.json", context.http:JSONEncode(saved))
+	end)
+end
+
+function FarmState.roundStart(state, now, coinsStarted)
+	state.round, state.skipped = true, {}
+	if not coinsStarted then state.collected = {} end
+	clear(state.full)
+	state.forcedFull, state.coinsStarted, state.knownRound = false, coinsStarted and now or 0, true
+	if not coinsStarted then state.active = false end
+end
+
+function FarmState.roundEnd(state)
+	state.round, state.active, state.collected, state.forcedFull, state.coinsStarted = false, false, {}, false, 0
+end
+
+function FarmState.coinCollected(state, now, kind, count, maximum)
+	if state.coinsStarted == 0 then state.coinsStarted = now end
+	if type(kind) == "string" and type(count) == "number" and type(maximum) == "number" then
+		state.full[kind] = count >= maximum
+		if maximum >= 1 and maximum <= 1000 then state.maxBag = maximum end
+	end
+	local name = type(kind) == "string" and kind or "Coin"
+	state.lastKind = name
+	local previous = state.collected[name] or 0
+	if not state.knownRound and state.collected[name] == nil and type(count) == "number" and count > 1 then previous = count - 1 end
+	local added = 1
+	if type(count) == "number" then
+		added = count >= previous and count - previous or count
+		state.collected[name] = count
+	end
+	if added > 0 then state.session, state.total, state.dirty = state.session + added, state.total + added, true end
+	return added
+end
+
+function FarmState.refreshBag(context, state)
+	local gui = context.player:FindFirstChild("PlayerGui")
+	local main = gui and gui:FindFirstChild("MainGUI")
+	local game = main and main:FindFirstChild("Game")
+	state.bag, state.bagItems = game and game:FindFirstChild("CoinBags") or nil, {}
+	if not state.bag then return end
+	for _, item in state.bag:GetDescendants() do
+		if item.Name == "Full" and item:IsA("GuiObject") and not item:FindFirstAncestorWhichIsA("LuaSourceContainer") then
+			insert(state.bagItems, item)
+		end
+	end
+end
+
+function FarmState.isFull(context, state, now)
+	if state.forcedFull then return true end
+	if state.coinsStarted == 0 then return false end
+	local any, all = false, true
+	for _, full in state.full do any = true; if not full then all = false end end
+	if any and all then return true end
+	if now - state.coinsStarted < 2 then return false end
+	if not state.bag or not state.bag.Parent or now - state.bagAt > 2 then
+		state.bagAt = now
+		FarmState.refreshBag(context, state)
+	end
+	if not state.bag or not state.bag.Visible then return false end
+	for _, item in state.bagItems do
+		if item.Parent and item.Visible and (not item.Parent:IsA("GuiObject") or item.Parent.Visible) then return true end
+	end
+	return false
+end
+
+function FarmState.validCoin(context, state, coin)
+	if globals.__skidafAntiCoin or not coin or not coin.Parent or not coin:IsA("BasePart") then return false end
+	if coin:GetAttribute("Collected") or coin:GetAttribute("Delete") or coin:GetAttribute("RoundEnd") or state.skipped[coin] then return false end
+	if not coin:FindFirstChild("TouchInterest") then return false end
+	local visual = coin:FindFirstChild("CoinVisual")
+	if visual and (visual:GetAttribute("Collected") or visual:GetAttribute("Delete") or visual:GetAttribute("RoundEnd")) then return false end
+	local id = coin:GetAttribute("CoinID") or (visual and visual:GetAttribute("CoinID"))
+	if id ~= nil and state.full[id] then return false end
+	if state.coinFilter and state.coinFilter ~= "All" and id ~= nil and tostringFn(id) ~= state.coinFilter then return false end
+	return true
+end
+
+function FarmState.containers(context, state, now)
+	if now - state.containersAt < 0.5 then return state.containers end
+	state.containersAt = now
+	local containers, seen = {}, {}
+	for _, object in context.workspace:GetChildren() do
+		local container = object:FindFirstChild("CoinContainer")
+		if container and not seen[container] then seen[container] = true; insert(containers, container) end
+	end
+	for _, coin in context.collection:GetTagged("ServerCoinPart") do
+		local container = coin.Parent
+		if container and not seen[container] and container ~= context.workspace and container:IsDescendantOf(context.workspace) then
+			seen[container] = true
+			insert(containers, container)
+		end
+	end
+	state.containers = containers
+	return containers
+end
+
+function FarmState.canFarm(context, state, roles)
+	if globals.__skidafRoleFarmHold or type(roles) ~= "table" then return false end
+	local role = roles[context.player.Name]
+	if not role or not role.Role then return false end
+	if role.Dead ~= true and role.Killed ~= true then return true end
+	local character = context.player.Character
+	local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+	return FARM_ROLES[tostringFn(role.Role)] == true and humanoid ~= nil and humanoid.Health > 0
+end
+
+local RAY_UP = {}
+local RAY_DOWN = {}
+local function rayUp(offset)
+	local value = RAY_UP[offset]
+	if not value then value = vec3(0, offset, 0); RAY_UP[offset] = value end
+	return value
+end
+local function rayDown(depth)
+	local value = RAY_DOWN[depth]
+	if not value then value = vec3(0, -depth, 0); RAY_DOWN[depth] = value end
+	return value
+end
+
+local FarmMotion = {}
+
+function FarmMotion.create()
+	return {phase = "idle", gotT = 0, learn = {}, tries = 0, got = 0, fails = 0, info = {}, skip = {}, pending = {},
+		att = {}, gapT = 4.5, tp = {}, containerAt = 0, containers = {}, filterAt = 0}
+end
+
+function FarmMotion.parts(character)
+	local parts = {}
+	if not character then return parts end
+	local head = character:FindFirstChild("Head")
+	if head then insert(parts, head) end
+	for _, child in character:GetChildren() do
+		if not child:IsA("Accessory") then continue end
+		local handle = child:FindFirstChild("Handle")
+		if handle then insert(parts, handle) end
+	end
+	for _, name in {"UpperTorso", "Torso", "HumanoidRootPart", "LowerTorso"} do
+		local part = character:FindFirstChild(name)
+		if part then insert(parts, part) end
+	end
+	return parts
+end
+
+function FarmMotion.touch(context, character, coin)
+	local environment = context.environment
+	if type(environment.firetouchinterest) ~= "function" or not character or not coin or not coin.Parent then return end
+	local globals = globals
+	if globals.__skidafInvis and globals.__skidafInvis.active then globals.__skidafInvisPause = clock() + 0.35 end
+	for _, part in FarmMotion.parts(character) do
+		pcallFn(function() environment.firetouchinterest(part, coin, 0); environment.firetouchinterest(part, coin, 1) end)
+	end
+end
+
+function FarmMotion.containers(context, state, motion, now)
+	if now - motion.containerAt > 1 then
+		motion.containerAt = now
+		motion.containers = FarmState.containers(context, state, now)
+	end
+	return motion.containers
+end
+
+function FarmMotion.rayParams(context, state, motion, now)
+	if not motion.rayParams then
+		motion.rayParams = context.environment.RaycastParams.new()
+		motion.rayParams.FilterType = context.environment.Enum.RaycastFilterType.Exclude
+		pcallFn(function() motion.rayParams.RespectCanCollide = true end)
+	end
+	if now - motion.filterAt > 1 then
+		motion.filterAt = now
+		local ignored = motion.ignored or {}
+		clear(ignored)
+		for _, player in context.players:GetPlayers() do if player.Character then insert(ignored, player.Character) end end
+		for _, container in FarmMotion.containers(context, state, motion, now) do insert(ignored, container) end
+		motion.ignored = ignored
+		motion.rayParams.FilterDescendantsInstances = ignored
+	end
+	return motion.rayParams
+end
+
+function FarmMotion.floor(context, state, motion, position, offset, depth, now)
+	local hit = context.workspace:Raycast(position + rayUp(offset or 0.5), rayDown(depth or 50),
+		FarmMotion.rayParams(context, state, motion, now))
+	return hit and hit.Position.Y or nil
+end
+
+function FarmMotion.coinInfo(context, state, motion, coin, now)
+	if motion.info[coin] then return motion.info[coin] end
+	local position = coin.Position
+	local surface = FarmMotion.floor(context, state, motion, position, 0.5, 40, now) or position.Y - 3
+	local hide = vec3(position.X, surface - 3.8, position.Z)
+	local info = {surf = surface, hide = hide, exposed = FarmMotion.floor(context, state, motion, hide, 0, 7, now) ~= nil}
+	motion.info[coin] = info
+	return info
+end
+
+function FarmMotion.murderPenalty(state, position, murderer)
+	if not murderer then return 0 end
+	local distance = (position - murderer).Magnitude
+	if distance < 24 then return state.avoidMurder and 1000000 or 300 end
+	if distance < 48 then return (48 - distance) * 2 end
+	return 0
+end
+
+function FarmMotion.choose(context, state, motion, position, murderer, now)
+	local chosen, lowest
+	for _, container in FarmMotion.containers(context, state, motion, now) do
+		if not container.Parent then continue end
+		for _, coin in container:GetChildren() do
+			if not FarmState.validCoin(context, state, coin) or (motion.skip[coin] or 0) >= now or motion.pending[coin] then continue end
+			local info = FarmMotion.coinInfo(context, state, motion, coin, now)
+			local score = (info.hide - position).Magnitude + math.max(0, coin.Position.Y - info.hide.Y) * 1.2
+			if info.exposed then score += 25 end
+			score += FarmMotion.murderPenalty(state, coin.Position, murderer)
+			if not lowest or score < lowest then chosen, lowest = coin, score end
+		end
+	end
+	if chosen and state.avoidMurder and lowest >= 1000000 then return nil end
+	return chosen, lowest
+end
+
+function FarmMotion.jump(context, motion, root, destination, forced, now)
+	if not forced and (destination - root.Position).Magnitude <= 1000 then return false end
+	root.CFrame = context.environment.CFrame.new(destination)
+	root.AssemblyLinearVelocity, root.AssemblyAngularVelocity = V3_ZERO, V3_ZERO
+	motion.goT, motion.jumps = now, (motion.jumps or 0) + 1
+	return true
+end
+
+function FarmMotion.hideAt(context, state, motion, root, now)
+	local floor = FarmMotion.floor(context, state, motion, root.Position, 9, 30, now)
+	if not floor then return root.Position end
+	local position = root.Position
+	local result = vec3(position.X, math.min(position.Y, floor - 3.8), position.Z)
+	motion.lastHide = result
+	return result
+end
+
+function FarmMotion.canShootAt(context, position, root)
+	local environment, workspace = context.environment, context.workspace
+	local character = root.Parent
+	local head = character and character:FindFirstChild("Head")
+	if not head then return true end
+	local attachment = root:FindFirstChild("GunRaycastAttachment")
+	local ray = environment.RaycastParams.new()
+	ray.FilterType, ray.FilterDescendantsInstances = environment.Enum.RaycastFilterType.Exclude, {character}
+	if not attachment then
+		local overlap = environment.OverlapParams.new()
+		overlap.FilterType, overlap.FilterDescendantsInstances = environment.Enum.RaycastFilterType.Exclude, {character}
+		return #workspace:GetPartBoundsInBox(environment.CFrame.new(position + vec3(0, 1, 0)),
+			vec3(5, 4.5, 5), overlap) == 0
+	end
+	local vector, frame = environment.Vector3, environment.CFrame
+	local headLocal, muzzle = root.CFrame:PointToObjectSpace(head.Position), attachment.CFrame
+	local offsets = {vector.zero, vector.new(0.2, 0, 0), vector.new(-0.2, 0, 0), vector.new(0, 0.2, 0), vector.new(0, -0.2, 0)}
+	local function clear(pose)
+		local endpoint = (pose * muzzle).Position
+		for _, offset in offsets do
+			local origin = pose * (headLocal + offset)
+			local direction = endpoint - origin
+			if direction.Magnitude > 0.001 and workspace:Raycast(origin, direction * ((direction.Magnitude + 0.6) / direction.Magnitude), ray) then return false end
+		end
+		return true
+	end
+	for index = 0, 7 do
+		local pose = frame.new(position) * frame.Angles(0, index * math.pi / 4, 0)
+		if clear(pose) and clear(pose * frame.Angles(0, math.rad(25), 0)) and clear(pose * frame.Angles(0, -math.rad(25), 0)) then return true end
+	end
+	return false
+end
+
+function FarmMotion.findShootSpot(context, root, position, startDepth)
+	local vector = context.environment.Vector3
+	local minimum = context.workspace.FallenPartsDestroyHeight + 25
+	local depth = startDepth or 0
+	for offset = depth, depth + 48, 2 do
+		local candidate = position - vector.new(0, offset, 0)
+		if candidate.Y < minimum then break end
+		if FarmMotion.canShootAt(context, candidate, root) then return candidate, offset end
+	end
+	return position - vector.new(0, depth, 0), depth
+end
+
+function FarmMotion.shootSpot(context, state, motion, root, now)
+	local spot = motion.spot
+	local vector = context.environment.Vector3
+	if not spot or vector.new(spot.X - root.Position.X, 0, spot.Z - root.Position.Z).Magnitude > 10 then
+		motion.spotBase = FarmMotion.hideAt(context, state, motion, root, now)
+		motion.spot, motion.spotD = FarmMotion.findShootSpot(context, root, motion.spotBase, 0)
+		motion.spotT = now
+		return motion.spot
+	end
+	if (spot - root.Position).Magnitude < 1 and now - (motion.spotT or 0) > 1 then
+		local guard = rawgetFn(globals, "__skidafMuzzle")
+		if type(guard) == "table" and guard.at and now - guard.at < 0.2 and guard.blocked then
+			motion.spot, motion.spotD = FarmMotion.findShootSpot(context, root, motion.spotBase or spot, (motion.spotD or 0) + 2)
+		end
+		motion.spotT = now
+	end
+	return motion.spot
+end
+
+function FarmMotion.skip(context, state, coin)
+	state.skipped[coin] = true
+	taskDelay(30, function() state.skipped[coin] = nil end)
+end
+
+function FarmMotion.underMap(context, state, motion, options)
+	local now, root, velocity, gyro, character = options.time, options.root, options.velocity, options.gyro, options.character
+	local murderer, gun = options.murderer, options.gun
+	local speed = clamp(tonumberFn(context.configuration.farm.speed) or 21, 8, 22)
+	local coin = motion.coin
+	if gun then coin = gun end
+	if not gun then
+		if coin and not FarmState.validCoin(context, state, coin) then
+			if motion.phase == "rise" and motion.riseFrom then
+				insert(motion.learn, coin.Position.Y - root.Position.Y)
+				if #motion.learn > 60 then remove(motion.learn, 1) end
+			end
+			motion.got, motion.coin, motion.phase, coin = motion.got + 1, nil, "go", nil
+		end
+		if not coin or motion.phase == "go" and now - (motion.pickT or 0) > 0.3 then
+			motion.pickT = now
+			local candidate, score = FarmMotion.choose(context, state, motion, root.Position, murderer, now)
+			if candidate and candidate ~= coin then
+				local current
+				if coin and FarmState.validCoin(context, state, coin) then
+					local info = FarmMotion.coinInfo(context, state, motion, coin, now)
+					current = (info.hide - root.Position).Magnitude + math.max(0, coin.Position.Y - info.hide.Y) * 1.2
+						+ (info.exposed and 25 or 0) + FarmMotion.murderPenalty(state, coin.Position, murderer)
+				end
+				if not current or score + 6 < current then
+					motion.coin, motion.phase, motion.goT, motion.tries, coin = candidate, "go", now, motion.tries + 1, candidate
+				end
+			end
+		end
+	end
+	if not coin then
+		FarmMotion.move(context, root, velocity, gyro, FarmMotion.hideAt(context, state, motion, root, now), options.delta, speed)
+		motion.phase = "wait"
+		return
+	end
+	local info = FarmMotion.coinInfo(context, state, motion, coin, now)
+	if motion.phase ~= "rise" then
+		if motion.phase ~= "go" then motion.phase, motion.goT = "go", now end
+		local force = state.firstJump and coin ~= gun
+		if force then state.firstJump = false end
+		FarmMotion.jump(context, motion, root, info.hide, force, now)
+		local distance = FarmMotion.move(context, root, velocity, gyro, info.hide, options.delta, speed)
+		if distance < 0.7 then motion.phase, motion.riseFrom, motion.dwellFrom = "rise", now, nil; return end
+		if now - (motion.goT or now) > distance / math.max(speed, 1) + 4 then
+			FarmMotion.skip(context, state, coin)
+			motion.coin, motion.gunTarget, motion.fails, motion.phase = nil, nil, motion.fails + 1, "go"
+		end
+		return
+	end
+	if murderer and coin ~= gun then
+		local distance = vec3(coin.Position.X - murderer.X, 0, coin.Position.Z - murderer.Z).Magnitude
+		if distance < 12 then motion.skip[coin], motion.coin, motion.phase = now + 3, nil, "go"; return end
+	end
+	local attempts = motion.att[coin] or 0
+	local gap = math.max(0.6, motion.gapT - 0.45 * attempts)
+	local destination = vec3(info.hide.X, math.max(coin.Position.Y - gap, info.hide.Y), info.hide.Z)
+	local distance = FarmMotion.move(context, root, velocity, gyro, destination, options.delta, speed)
+	if now - (motion.touchAt or 0) >= 1 / 30 then motion.touchAt = now; FarmMotion.touch(context, character, coin) end
+	if distance < 0.3 then
+		motion.dwellFrom = motion.dwellFrom or now
+		if now - motion.dwellFrom >= 0.1 + (coin == gun and 0.25 or 0) then
+			motion.att[coin] = attempts + 1
+			if attempts + 1 >= 4 then FarmMotion.skip(context, state, coin); motion.fails += 1 end
+			if attempts + 1 < 4 then motion.pending[coin] = {t = now + 0.9, gap = gap} end
+			if coin == gun then motion.gunTarget = nil end
+			motion.coin, motion.dwellFrom, motion.phase = nil, nil, "go"
+			return
+		end
+	end
+	if now - (motion.riseFrom or now) > 1.4 then
+		FarmMotion.skip(context, state, coin)
+		if coin == gun then motion.gunTarget = nil end
+		motion.coin, motion.fails, motion.phase = nil, motion.fails + 1, "go"
+	end
+end
+
+function FarmMotion.fast(context, state, motion, options)
+	local now, root, velocity, gyro, character = options.time, options.root, options.velocity, options.gyro, options.character
+	local gun, murderer = options.gun, options.murderer
+	local speed = clamp(tonumberFn(context.configuration.farm.fastSpeed) or 24, 8, 24)
+	local coin = motion.coin
+	if coin and coin ~= gun and (not FarmState.validCoin(context, state, coin) or motion.pending[coin]) then
+		if not FarmState.validCoin(context, state, coin) then motion.got += 1 end
+		motion.coin, coin = nil, nil
+	end
+	local target = gun
+	if not target then
+		if not coin or now - (motion.pickT or 0) > 0.3 then
+			motion.pickT = now
+			local best, lowest
+			for _, container in FarmMotion.containers(context, state, motion, now) do
+				if not container.Parent then continue end
+				for _, candidate in container:GetChildren() do
+					if not FarmState.validCoin(context, state, candidate) or (motion.skip[candidate] or 0) >= now or motion.pending[candidate] then continue end
+					local score = (candidate.Position - root.Position).Magnitude + FarmMotion.murderPenalty(state, candidate.Position, murderer)
+					if not lowest or score < lowest then best, lowest = candidate, score end
+				end
+			end
+			if best and state.avoidMurder and lowest >= 1000000 then best = nil end
+			if best and best ~= coin and (not coin or lowest + 6 < (coin.Position - root.Position).Magnitude + FarmMotion.murderPenalty(state, coin.Position, murderer)) then
+				motion.coin, motion.goT, motion.tries, coin = best, now, motion.tries + 1, best
+			end
+		end
+		target = coin
+	end
+	if not target then velocity.Velocity, motion.phase = V3_ZERO, "wait"; return end
+	motion.phase = "go"
+	local force = state.firstJump and target ~= gun
+	if force then state.firstJump = false end
+	FarmMotion.jump(context, motion, root, target.Position, force, now)
+	local distance = FarmMotion.move(context, root, velocity, gyro, target.Position, options.delta, speed)
+	if distance < 4 then FarmMotion.touch(context, character, target) end
+	if distance < 1 then
+		motion.dwellFrom = motion.dwellFrom or now
+		if now - motion.dwellFrom >= (target == gun and 0.25 or 0.05) then
+			if target == gun then motion.gunTarget = nil end
+			if target ~= gun then motion.pending[target] = {t = now + 0.9} end
+			motion.coin, motion.dwellFrom = nil, nil
+		end
+		return
+	end
+	motion.dwellFrom = nil
+	if now - (motion.goT or now) > distance / speed + 4 then
+		FarmMotion.skip(context, state, target)
+		if target == gun then motion.gunTarget = nil end
+		motion.coin, motion.fails = nil, motion.fails + 1
+	end
+end
+
+function FarmMotion.setTouch(context, state, motion, target, now)
+	local teleport = motion.tp
+	teleport.ct = teleport.ct or {}
+	for coin in teleport.ct do
+		if coin ~= target and coin.Parent then continue end
+		if coin.Parent then pcallFn(function() coin.CanTouch = true end) end
+		teleport.ct[coin] = nil
+	end
+	for _, container in FarmMotion.containers(context, state, motion, now) do
+		if not container.Parent then continue end
+		for _, coin in container:GetChildren() do
+			if coin == target or teleport.ct[coin] or not coin:IsA("BasePart") or not coin.CanTouch or not coin:FindFirstChild("TouchInterest") then continue end
+			teleport.ct[coin] = true
+			pcallFn(function() coin.CanTouch = false end)
+		end
+	end
+end
+
+function FarmMotion.restoreTouch(motion)
+	local teleport = motion.tp
+	if not teleport or not teleport.ct then return end
+	for coin in teleport.ct do
+		if coin.Parent and not coin:GetAttribute("Collected") then pcallFn(function() coin.CanTouch = true end) end
+	end
+	teleport.ct = nil
+end
+
+function FarmMotion.teleportPick(context, state, motion, now, murderer, previous, current)
+	local coins, teleport = {}, motion.tp
+	for _, container in FarmMotion.containers(context, state, motion, now) do
+		if not container.Parent then continue end
+		for _, coin in container:GetChildren() do
+			if not FarmState.validCoin(context, state, coin) or (motion.skip[coin] or 0) >= now then continue end
+			insert(coins, coin)
+			teleport.valid = teleport.valid or setmetatable({}, {__mode = "k"})
+			teleport.valid[coin] = true
+		end
+	end
+	if #coins == 0 then return nil end
+	if previous and (coins[1].Position - previous).Magnitude > 1000 then previous = nil end
+	local best, lowest, currentScore
+	for _, coin in coins do
+		local nearest, second, third = math.huge, math.huge, math.huge
+		for _, other in coins do
+			if other == coin then continue end
+			local distance = (other.Position - coin.Position).Magnitude
+			if distance < nearest then nearest, second, third = distance, nearest, second; continue end
+			if distance < second then second, third = distance, second; continue end
+			if distance < third then third = distance end
+		end
+		local score = previous and ((coin.Position - previous).Magnitude + 0.25 * (math.min(nearest, 120) + math.min(second, 120)))
+			or math.min(nearest, 300) + math.min(second, 300) + math.min(third, 300)
+		score += FarmMotion.murderPenalty(state, coin.Position, murderer)
+		if coin == current then currentScore = score end
+		if not lowest or score < lowest then best, lowest = coin, score end
+	end
+	if best and state.avoidMurder and lowest >= 1000000 then return nil end
+	return best, lowest, currentScore
+end
+
+function FarmMotion.home(context, motion, now)
+	if motion.homeCF and now - (motion.homeAt or 0) < 5 then return motion.homeCF end
+	motion.homeAt, motion.homeCF = now, nil
+	local lobby = context.workspace:FindFirstChild("RegularLobby") or context.workspace:FindFirstChild("Lobby")
+	local spawns = lobby and lobby:FindFirstChild("Spawns")
+	if not spawns then return nil end
+	local total, count = V3_ZERO, 0
+	for _, part in spawns:GetDescendants() do
+		if part:IsA("BasePart") then total, count = total + part.Position, count + 1 end
+	end
+	if count > 0 then motion.homeCF = context.environment.CFrame.new(total / count + vec3(0, 4, 0)) end
+	return motion.homeCF
+end
+
+function FarmMotion.teleportReference(context, state, motion, root, now, tickTime)
+	local teleport = motion.tp
+	if teleport.lastAt == nil then
+		teleport.lastAt = motion.evAt or 0
+		if motion.evAt and now - motion.evAt < 20 then teleport.lastPos = motion.evPos end
+		teleport.seenEv = motion.evAt or 0
+		if not motion.evAt and state.coinsStarted > 0 and tickTime - state.coinsStarted > 5 then teleport.cold = now + 2.5 end
+	end
+	local event = motion.evAt
+	if not event or event <= (teleport.seenEv or 0) then return end
+	teleport.seenEv = event
+	if event <= teleport.lastAt then return end
+	teleport.lastAt = event
+	if teleport.touchC and event - (teleport.touchT or 0) < 1.5 then teleport.lastPos = teleport.touchC.Position; return end
+	local position, nearest, selected = root and root.Position, nil, nil
+	for coin in teleport.valid or {} do
+		if not coin.Parent or not coin:GetAttribute("Collected") or not position then continue end
+		local distance = (coin.Position - position).Magnitude
+		if distance < 14 and (not nearest or distance < nearest) then nearest, selected = distance, coin end
+	end
+	if selected then teleport.lastPos = selected.Position; return end
+	teleport.lastPos, teleport.cold = nil, event + 3
+end
+
+function FarmMotion.teleport(context, state, motion, options)
+	local now, root, velocity, character, gun = options.time, options.root, options.velocity, options.character, options.gun
+	local teleport = motion.tp
+	local home = FarmMotion.home(context, motion, now) or teleport.start
+	teleport.start = teleport.start or root.CFrame
+	velocity.Velocity = V3_ZERO
+	FarmMotion.teleportReference(context, state, motion, root, now, options.tickTime)
+	local function returnHome(phase, force)
+		motion.phase = phase
+		if home and (force or (root.Position - home.Position).Magnitude > 6) then root.CFrame = home end
+		root.AssemblyLinearVelocity = V3_ZERO
+	end
+	if teleport.cold and not gun and now < teleport.cold then returnHome("wait"); return end
+	local coin = teleport.coin
+	if coin then
+		local isGun = coin == gun
+		local collected = isGun and (coin.Parent == nil or options.hasGun) or not isGun and not FarmState.validCoin(context, state, coin)
+		local done = false
+		if collected then
+			if isGun then motion.gunTarget = nil end
+			if not isGun and coin:GetAttribute("Collected") then motion.got += 1 end
+			if not isGun and teleport.touching then
+				if now > teleport.lastAt then teleport.lastAt = now end
+				teleport.lastPos = coin.Position
+				local latency = now - (teleport.at or now)
+				if latency > 0 and latency < 0.6 then motion.tpLat = clamp((motion.tpLat or 0.1) * 0.8 + latency * 0.2, 0.03, 0.3) end
+			end
+			done = true
+		end
+		if not collected then
+			if teleport.touching and now - teleport.at > 0.9 then
+				FarmMotion.skip(context, state, coin)
+				motion.fails += 1
+				if isGun then motion.gunTarget = nil end
+				done = true
+			end
+			if gun and not isGun then done = true end
+		end
+		if done then teleport.coin, teleport.touching = nil, false; returnHome("home", true); return end
+	end
+	if options.full and not gun then returnHome("full"); return end
+	if not teleport.coin then
+		local target = gun or FarmMotion.teleportPick(context, state, motion, now, options.murderer, teleport.lastPos)
+		if not target then returnHome("home"); return end
+		teleport.coin, teleport.touching, teleport.at = target, false, now
+		teleport.hide = target == gun and target.Position or FarmMotion.coinInfo(context, state, motion, target, now).hide
+		motion.tries += 1
+		FarmMotion.setTouch(context, state, motion, target, now)
+		teleport.ctAt = now
+	end
+	coin = teleport.coin
+	if now - (teleport.ctAt or 0) > 0.1 then
+		teleport.ctAt = now
+		FarmMotion.setTouch(context, state, motion, coin, now)
+	end
+	local isGun = coin == gun
+	if not isGun and not teleport.touching and now - (teleport.rpAt or 0) > 0.2 then
+		teleport.rpAt = now
+		local target, score, currentScore = FarmMotion.teleportPick(context, state, motion, now, options.murderer, teleport.lastPos, coin)
+		if target and target ~= coin and (not currentScore or score + 2 < currentScore) then
+			coin, teleport.coin, teleport.at = target, target, now
+			teleport.hide = FarmMotion.coinInfo(context, state, motion, target, now).hide
+			FarmMotion.setTouch(context, state, motion, target, now)
+			teleport.ctAt = now
+		end
+	end
+	local arrival = now
+	if not isGun and teleport.lastPos and (coin.Position - teleport.lastPos).Magnitude < 1000 then
+		local speed = clamp(tonumberFn(context.configuration.farm.tpSpeed) or 25, 10, 26)
+		arrival = math.max(teleport.lastAt, teleport.lastAt + (coin.Position - teleport.lastPos).Magnitude / speed - 0.4 * (motion.tpLat or 0.1))
+	end
+	if not teleport.touching and now < arrival - 0.35 then returnHome("wait"); return end
+	root.CFrame = context.environment.CFrame.new(teleport.hide)
+	root.AssemblyLinearVelocity = V3_ZERO
+	if teleport.touching or now >= arrival then
+		if not teleport.touching then teleport.touching, teleport.at = true, now end
+		teleport.touchC, teleport.touchT = coin, now
+		FarmMotion.touch(context, character, coin)
+		motion.phase = "tp"
+		return
+	end
+	motion.phase = "wait"
+end
+
+function FarmMotion.ensureMover(context, root, humanoid, withoutGyro)
+	local environment = context.environment
+	local velocity = root:FindFirstChild("skidafBV")
+	if not velocity then
+		velocity = instNew("BodyVelocity")
+		velocity.Name, velocity.MaxForce, velocity.P = "skidafBV", vec3(9e9, 9e9, 9e9), 30000
+		velocity.Velocity = V3_ZERO
+		velocity:SetAttribute("skidafMine", true)
+		velocity.Parent = root
+	end
+	local gyro = root:FindFirstChild("skidafBG")
+	if withoutGyro and gyro then pcallFn(function() gyro:Destroy() end); gyro = nil end
+	if not withoutGyro and not gyro then
+		gyro = instNew("BodyGyro")
+		gyro.Name, gyro.MaxTorque, gyro.P = "skidafBG", vec3(9e9, 9e9, 9e9), 30000
+		gyro:SetAttribute("skidafMine", true)
+		gyro.CFrame = environment.CFrame.lookAt(root.Position, root.Position + vec3(root.CFrame.LookVector.X, 0, root.CFrame.LookVector.Z + 1e-4))
+		gyro.Parent = root
+	end
+	if humanoid and not humanoid.PlatformStand then pcallFn(function() humanoid.PlatformStand = true end) end
+	return velocity, gyro
+end
+
+function FarmMotion.move(context, root, velocity, gyro, destination, delta, speed)
+	local direction = destination - root.Position
+	local distance = direction.Magnitude
+	velocity.Velocity = distance < 0.05 and V3_ZERO or direction.Unit * math.min(speed, distance / math.max(delta, 1 / 60))
+	local horizontal = vec3(direction.X, 0, direction.Z)
+	if gyro and horizontal.Magnitude > 0.4 then gyro.CFrame = context.environment.CFrame.lookAt(root.Position, root.Position + horizontal.Unit) end
+	return distance
+end
+
+function FarmMotion.reset(context, motion, character)
+	pcallFn(function()
+		local root = character and character:FindFirstChild("HumanoidRootPart")
+		local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+		if root then
+			for _, name in {"skidafBV", "skidafBG"} do local object = root:FindFirstChild(name); if object then object:Destroy() end end
+		end
+		if character then
+			for _, part in character:GetDescendants() do
+				if part:IsA("BasePart") then part.CanCollide = part ~= root end
+			end
+		end
+		if humanoid and humanoid.PlatformStand then
+			humanoid.PlatformStand = false
+			if humanoid.Health > 0 then humanoid:ChangeState(context.environment.Enum.HumanoidStateType.GettingUp) end
+		end
+	end)
+	if motion.ctRestore then pcallFn(motion.ctRestore) end
+	motion.phase, motion.coin, motion.hold = "idle", nil, nil
+end
+
+function FarmMotion.updatePending(context, state, motion, now)
+	for coin, entry in motion.pending do
+		if type(entry) ~= "table" then continue end
+		if FarmState.validCoin(context, state, coin) then
+			if now > entry.t then
+				motion.pending[coin] = nil
+				motion.gapT, motion.miss = math.max(1, motion.gapT - 0.25), (motion.miss or 0) + 1
+			end
+			continue
+		end
+		motion.pending[coin] = nil
+		motion.gapT, motion.ok = math.min(6, motion.gapT + 0.08), (motion.ok or 0) + 1
+	end
+end
+
+local FarmRuntime = {}
+
+FarmRuntime.MapFarm = {}
+
+function FarmRuntime.MapFarm.create(context)
+	local environment = context.environment
+	local farm = {file = "skidaf/mm2_mapfarm.json", data = {}, dirty = false, K = 1.3, first = setmetatable({}, {__mode = "k"})}
+	farm.SEED = {house2 = 20.1, hospital3 = 21.7, office3 = 23.4, mansion2 = 24.7, hotel2 = 24.8, bank2 = 25,
+		policestation = 25.2, factory = 26.5, biolab = 27, manor = 27.4, barn = 29.2, researchfacility = 29.9,
+		vampirescastle = 30.2, farmhouse = 30.9, spaceship = 31.9, mineshaft = 34.7, workplace = 39, milbase = 41.8,
+		christmasitaly = 26.5, skivillage = 28.0, skivillageregularmode = 28.0, skivillage6v6 = 25.5,
+		toyshop = 24.5, logcabin = 25.0, workshop = 26.0, santaworkshop = 26.0, icecastle = 29.5}
+	pcallFn(function()
+		if type(environment.isfile) ~= "function" or not environment.isfile(farm.file) then return end
+		local data = context.http:JSONDecode(environment.readfile(farm.file))
+		if type(data) == "table" then farm.data = data end
+	end)
+	farm.alias = type(farm.data.__alias) == "table" and farm.data.__alias or {}
+	farm.data.__alias = farm.alias
+	if farm.alias.hotel == nil then farm.alias.hotel = "hotel2" end
+	if farm.alias.vampirecastle == nil then farm.alias.vampirecastle = "vampirescastle" end
+	farm.key = function(name) return (string.lower(tostringFn(name or "")):gsub("[^%w]", "")) end
+	farm.rec = function(key)
+		if type(farm.data[key]) ~= "table" then farm.data[key] = {h = 0, d = 0, nn = 0, nnN = 0} end
+		return farm.data[key]
+	end
+	farm.merge = function(key, target)
+		farm.alias[key] = target
+		local source = farm.data[key]
+		if type(source) == "table" then
+			local result = farm.rec(target)
+			for _, field in {"h", "d", "nn", "nnN"} do result[field] = (tonumberFn(result[field]) or 0) + (tonumberFn(source[field]) or 0) end
+			farm.data[key] = nil
+		end
+		farm.dirty = true
+	end
+	farm.guess = function(key, exists)
+		for _, suffix in {"2", "3"} do if exists(key .. suffix) then return key .. suffix end end
+		local base = key:match("^(.-)%d+$")
+		if base and base ~= "" and exists(base) then return base end
+		return nil
+	end
+	farm.fix = function(exists)
+		local merges = {}
+		for key, record in farm.data do
+			if key == "__alias" or type(record) ~= "table" or exists(key) then continue end
+			local target = type(farm.alias[key]) == "string" and farm.alias[key] or farm.guess(key, exists)
+			if target then insert(merges, {key, target}) end
+		end
+		for _, pair in merges do farm.merge(pair[1], pair[2]) end
+	end
+	farm.ckey = function(name, map)
+		local key = farm.key(name)
+		if type(farm.alias[key]) == "string" then return farm.alias[key] end
+		local vote = rawgetFn(globals, "__skidafVoteDbg")
+		if not vote or type(vote.isKey) ~= "function" or vote.isKey(key) then return key end
+		local guess = farm.guess(key, vote.isKey)
+		if guess then farm.merge(key, guess); return guess end
+		local win, first = vote.lastWin, map and farm.first[map]
+		if not first or type(win) ~= "table" or type(win.k) ~= "string" or not vote.isKey(win.k) then return key end
+		local time = tonumberFn(win.t) or 0
+		if first < time - 1 or first - time >= 120 then return key end
+		if farm.alias[win.k] ~= nil then return key end
+		farm.merge(key, win.k)
+		return win.k
+	end
+	farm.measured = function(key)
+		local record = farm.data[key]
+		return type(record) == "table" and ((tonumberFn(record.h) or 0) >= 12 or (tonumberFn(record.nnN) or 0) >= 3) or false
+	end
+	farm.map = function()
+		for _, map in context.workspace:GetChildren() do
+			if not map:IsA("Model") or not map:FindFirstChild("CoinContainer") then continue end
+			if not farm.first[map] then farm.first[map] = clock() end
+			return map
+		end
+		return nil
+	end
+	farm.at = function()
+		local motion = rawgetFn(globals, "__skidafFarmUF")
+		local teleport = motion and motion.tp
+		if teleport and teleport.touchC and teleport.touchC.Parent and clock() - (teleport.touchT or 0) < 1.5 then
+			return teleport.touchC.Position
+		end
+		local character = context.player.Character
+		local root = character and character:FindFirstChild("HumanoidRootPart")
+		return root and root.Position or nil
+	end
+	farm.hop = function()
+		local now, map, position = clock(), farm.map(), farm.at()
+		if position and map and farm.lp and farm.lk == map.Name and now - (farm.lt or 0) < 6 then
+			local distance = (position - farm.lp).Magnitude
+			if distance < 400 then
+				local record = farm.rec(farm.ckey(map.Name, map))
+				record.h = (tonumberFn(record.h) or 0) + 1
+				record.d = (tonumberFn(record.d) or 0) + distance
+				if record.h > 400 then record.h, record.d = record.h / 2, record.d / 2 end
+				farm.dirty = true
+			end
+		end
+		farm.lp, farm.lt, farm.lk = position, now, map and map.Name or nil
+	end
+	farm.calib = function()
+		local hops, nearest = 0, 0
+		for _, record in farm.data do
+			if type(record) ~= "table" or (tonumberFn(record.h) or 0) < 15 or (tonumberFn(record.nnN) or 0) < 3 then continue end
+			hops += record.d / record.h
+			nearest += record.nn / record.nnN
+		end
+		if hops > 0 and nearest > 0 then farm.K = clamp(hops / nearest, 0.8, 3) end
+	end
+	farm.hopOf = function(key)
+		local record = farm.data[key]
+		if type(record) == "table" then
+			if (tonumberFn(record.h) or 0) >= 12 then return record.d / record.h end
+			if (tonumberFn(record.nnN) or 0) >= 3 then return record.nn / record.nnN * farm.K end
+		end
+		return farm.SEED[key]
+	end
+	farm.save = function()
+		if not farm.dirty or type(environment.writefile) ~= "function" then return end
+		farm.dirty = false
+		pcallFn(function()
+			if type(environment.isfolder) == "function" and not environment.isfolder("skidaf") and type(environment.makefolder) == "function" then
+				environment.makefolder("skidaf")
+			end
+			environment.writefile(farm.file, context.http:JSONEncode(farm.data))
+		end)
+	end
+	return farm
+end
+
+function FarmRuntime.MapFarm.sample(farm)
+	local map = farm.map()
+	local container = map and map:FindFirstChild("CoinContainer")
+	if not container then return end
+	local positions = {}
+	for _, coin in container:GetChildren() do
+		local vis = coin:FindFirstChild("CoinVisual")
+		if coin:IsA("BasePart") and coin:FindFirstChild("TouchInterest") and not coin:GetAttribute("Collected")
+			and not coin:GetAttribute("Delete") and not coin:GetAttribute("RoundEnd")
+			and not (vis and (vis:GetAttribute("Collected") or vis:GetAttribute("RoundEnd"))) then
+			insert(positions, coin.Position)
+		end
+	end
+	if #positions < 8 then return end
+	local total = 0
+	for index, position in positions do
+		local nearest = math.huge
+		for other, target in positions do
+			if index ~= other then nearest = math.min(nearest, (position - target).Magnitude) end
+		end
+		total += math.min(nearest, 300)
+	end
+	local record = farm.rec(farm.ckey(map.Name, map))
+	record.nn = (tonumberFn(record.nn) or 0) + total / #positions
+	record.nnN = (tonumberFn(record.nnN) or 0) + 1
+	if record.nnN > 200 then record.nn, record.nnN = record.nn / 2, record.nnN / 2 end
+	farm.dirty = true
+end
+
+function FarmRuntime.MapFarm.install(context, active)
+	local farm, environment = FarmRuntime.MapFarm.create(context), context.environment
+	globals.__skidafMapFarm = farm
+	taskSpawn(function()
+		local saved = clock()
+		while active() do
+			taskWait(3)
+			pcallFn(FarmRuntime.MapFarm.sample, farm)
+			if clock() - saved > 20 then
+				saved = clock()
+				pcallFn(farm.calib)
+				farm.save()
+			end
+		end
+	end)
+	return farm
+end
+
+function FarmRuntime.zombie(context)
+	local duel = rawgetFn(globals, "__skidafDuel")
+	if type(duel) == "table" and duel.on and duel.mode == "Zombie" then return duel end
+	return nil
+end
+
+function FarmRuntime.zombieTarget(context, motion, root, duel)
+	if not duel or duel.mine ~= "prey" or context.configuration.farm.zShoot == false then return nil end
+	local best, bestDistance, current, currentDistance
+	for _, player in context.players:GetPlayers() do
+		if not duel.isFoe(player) then continue end
+		local character = duel.alive(player)
+		local target = character and character:FindFirstChild("HumanoidRootPart")
+		if not target or target.Position.Y <= context.workspace.FallenPartsDestroyHeight + 30 then continue end
+		local distance = (target.Position - root.Position).Magnitude
+		if not bestDistance or distance < bestDistance then best, bestDistance = character, distance end
+		if character == motion.zCur then current, currentDistance = character, distance end
+	end
+	if current and best ~= current and currentDistance < bestDistance + 8 then best = current end
+	motion.zCur = best
+	return best
+end
+
+function FarmRuntime.zombieFling(context, state, motion, duel, root, now)
+	local environment, globals = context.environment, globals
+	local fling = rawgetFn(globals, "__skidafFlingPersist")
+	if state.flinging or tickNow() - (state.lastFling or 0) < 1 or type(fling) ~= "function" then return end
+	motion.zfs = motion.zfs or {}
+	local best, lowest
+	for _, player in context.players:GetPlayers() do
+		if not duel.isFoe(player) or now < (motion.zfs[player] or 0) then continue end
+		local character = duel.alive(player)
+		local target = character and character:FindFirstChild("HumanoidRootPart")
+		if not target or target.Position.Y <= context.workspace.FallenPartsDestroyHeight + 30 then continue end
+		local backpack = player:FindFirstChildOfClass("Backpack")
+		local gun = character:FindFirstChild("Gun") or backpack and backpack:FindFirstChild("Gun")
+		local score = (target.Position - root.Position).Magnitude + (gun and 0 or 100000)
+		if not lowest or score < lowest then best, lowest = player, score end
+	end
+	if not best then return end
+	state.flinging, state.lastFling = true, tickNow()
+	local antiFling = state.antiFling
+	state.antiFling = false
+	taskSpawn(function()
+		local ok, result = pcallFn(fling, best, {time = 12, stop = function()
+			local character = context.player.Character
+			local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+			return not state.enabled or not state.round or not humanoid or humanoid.Health <= 0 or not FarmRuntime.zombie(context)
+				or not duel.isFoe(best) or context.configuration.farm.zFling == false
+		end})
+		state.antiFling, state.flinging, state.lastFling = antiFling, false, tickNow()
+		if not ok or not result then motion.zfs[best] = clock() + 6 end
+	end)
+end
+
+function FarmRuntime.killAll(context)
+	local character, environment = context.player.Character, context.environment
+	local root = character and character:FindFirstChild("HumanoidRootPart")
+	local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+	if not root or not humanoid or humanoid.Health <= 0 then return end
+	local knife = character:FindFirstChild("Knife")
+	if not knife then
+		local backpack = context.player:FindFirstChild("Backpack")
+		knife = backpack and backpack:FindFirstChild("Knife")
+		if knife and knife:IsA("Tool") then knife.Parent = character end
+	end
+	if not knife then return end
+	local handle = knife:FindFirstChild("Handle") or knife:FindFirstChildWhichIsA("BasePart")
+	if not handle or not environment.firetouchinterest then return end
+	for _, player in context.players:GetPlayers() do
+		if player == context.player or not player.Character then continue end
+		local target = player.Character
+		local targetHumanoid, targetRoot = target:FindFirstChild("Humanoid"), target:FindFirstChild("HumanoidRootPart")
+		if not targetHumanoid or targetHumanoid.Health <= 0 or not targetRoot then continue end
+		for _, name in {"HumanoidRootPart", "UpperTorso", "Torso", "LowerTorso", "Head"} do
+			local part = target:FindFirstChild(name)
+			if not part then continue end
+			pcallFn(function()
+				environment.firetouchinterest(handle, part, 0)
+				environment.firetouchinterest(handle, part, 1)
+				environment.firetouchinterest(part, handle, 0)
+				environment.firetouchinterest(part, handle, 1)
+			end)
+		end
+		pcallFn(function() knife:Activate() end)
+	end
+end
+
+function FarmRuntime.trackMurderer(context, motion, character, now)
+	if not character then return end
+	local root = character:FindFirstChild("HumanoidRootPart")
+	if not root then return end
+	local track = motion.track
+	if not track or track.target ~= character then
+		track = {target = character, samples = {}}
+		motion.track = track
+	end
+	local samples = track.samples
+	local lastSample = samples[#samples]
+	if not lastSample or now - lastSample.t >= 1 / 120 then
+		samples[#samples + 1] = {t = now, p = root.Position}
+		while #samples > 0 and now - samples[1].t > 0.6 do remove(samples, 1) end
+		if #samples > 48 then remove(samples, 1) end
+	end
+	local aimState = rawgetFn(globals, "__skidafAutoFarmAim")
+	if not aimState then
+		aimState = {on = false, bypass = false, target = nil}
+		globals.__skidafAutoFarmAim = aimState
+	end
+	aimState.on, aimState.target, aimState.untilT = true, character, now + 0.5
+	aimState.context, aimState.motion = context, motion
+end
+
+function FarmRuntime.predictedPos(context, motion, character)
+	local root = character and character:FindFirstChild("HumanoidRootPart")
+	if not root then return nil end
+	local velocity = V3_ZERO
+	local track = motion.track
+	if track and track.target == character and #track.samples >= 2 then
+		local last = track.samples[#track.samples]
+		local sumT, sumTT, count = 0, 0, 0
+		local sumP, sumTP = V3_ZERO, V3_ZERO
+		for _, sample in ipairs(track.samples) do
+			local elapsed = sample.t - last.t
+			if elapsed >= -0.35 then
+				count += 1
+				sumT += elapsed
+				sumTT += elapsed * elapsed
+				sumP += sample.p
+				sumTP += sample.p * elapsed
+			end
+		end
+		if count >= 2 then
+			local denominator = count * sumTT - sumT * sumT
+			if denominator > 1e-9 then velocity = (sumTP * count - sumP * sumT) / denominator end
+		end
+	end
+	local horizontal = vec3(velocity.X, 0, velocity.Z)
+	if horizontal.Magnitude > 150 then horizontal = horizontal.Unit * 150 end
+	velocity = vec3(horizontal.X, clamp(velocity.Y, -60, 60), horizontal.Z)
+	local ping = 0.08
+	pcallFn(function() ping = tonumberFn(context.player:GetNetworkPing()) or ping end)
+	local lead = clamp(0.07 + ping, 0.07, 0.4)
+	return root.Position + velocity * lead
+end
+
+function FarmRuntime.aimShot(context, motion, character)
+	local endpoint = FarmRuntime.predictedPos(context, motion, character)
+	if not endpoint then return nil end
+	local own = context.player.Character
+	local ownRoot = own and own:FindFirstChild("HumanoidRootPart")
+	local muzzle = ownRoot and ownRoot:FindFirstChild("GunRaycastAttachment")
+	local origin = muzzle and muzzle.WorldPosition or nil
+	if not origin then
+		local camera = context.workspace.CurrentCamera
+		origin = camera and camera.CFrame.Position or ownRoot and ownRoot.Position or endpoint
+	end
+	local direction = endpoint - origin
+	if direction.Magnitude < 0.3 then return nil end
+	local blocked = false
+	pcallFn(function()
+		local params = context.environment.RaycastParams.new()
+		params.FilterType = context.environment.Enum.RaycastFilterType.Exclude
+		params.FilterDescendantsInstances = {own, character}
+		local hit = context.workspace:Raycast(origin, direction, params)
+		if hit and hit.Instance ~= character and not hit.Instance:IsDescendantOf(character) then blocked = true end
+	end)
+	local api = rawgetFn(globals, "__skidafFarmAPI")
+	local piercer = not api or type(api.getPiercer) ~= "function" or api.getPiercer() ~= false
+	if blocked and piercer then
+		local unit = direction.Unit
+		return endpoint - unit * 1.5, endpoint + unit * 3
+	end
+	return origin, endpoint
+end
+
+function FarmRuntime.fireAim(context, motion, character, remote)
+	if not remote or not character or not character.Parent then return false end
+	local now = clock()
+	if motion.aimPendingTarget == character and now - (motion.aimPendingT or 0) < 0.45 then return true end
+	local origin, endpoint = FarmRuntime.aimShot(context, motion, character)
+	if not origin then return false end
+	local aimState = rawgetFn(globals, "__skidafAutoFarmAim")
+	if aimState then aimState.bypass = true end
+	local sent = pcallFn(function()
+		remote:FireServer(context.environment.CFrame.new(origin, endpoint), context.environment.CFrame.new(endpoint))
+	end)
+	if aimState then aimState.bypass = false end
+	if sent then
+		motion.aimPendingTarget, motion.aimPendingT = character, now
+		motion.shots, motion.shotAt = (motion.shots or 0) + 1, now
+	end
+	return sent == true
+end
+
+function FarmRuntime.installAimHook(context, motion)
+	local aimState = rawgetFn(globals, "__skidafAutoFarmAim")
+	if not aimState then
+		aimState = {on = false, bypass = false, target = nil}
+		globals.__skidafAutoFarmAim = aimState
+	end
+	aimState.context, aimState.motion = context, motion
+	if aimState.hooked or aimState.failed then return aimState.hooked == true end
+	local environment = context.environment
+	if type(environment.hookmetamethod) ~= "function" or type(environment.getnamecallmethod) ~= "function"
+		or type(environment.newcclosure) ~= "function" then
+		aimState.failed = true
+		return false
+	end
+	local original
+	local function intercept(remote, ...)
+		local ok, method = pcallFn(environment.getnamecallmethod)
+		if not ok or method ~= "FireServer" or aimState.bypass or not aimState.on or not aimState.target
+			or (aimState.untilT and clock() >= aimState.untilT) then
+			return original(remote, ...)
+		end
+		if environment.checkcaller then
+			local callerOk, caller = pcallFn(environment.checkcaller)
+			if callerOk and caller then return original(remote, ...)
+			end
+		end
+		local handled = false
+		pcallFn(function()
+			if remote.Name == "Shoot" and remote.Parent and remote.Parent.Name == "Gun" then
+				handled = FarmRuntime.fireAim(aimState.context, aimState.motion, aimState.target, remote)
+			end
+		end)
+		if handled then return end
+		return original(remote, ...)
+	end
+	local hookOk = pcallFn(function()
+		original = environment.hookmetamethod(game, "__namecall", environment.newcclosure(intercept))
+	end)
+	aimState.hooked = hookOk and type(original) == "function" or false
+	if not aimState.hooked then aimState.failed = true end
+	return aimState.hooked
+end
+
+function FarmRuntime.shoot(context, motion, target)
+	local character = context.player.Character
+	local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+	if not target or not character or not humanoid or humanoid.Health <= 0 then return false end
+	if not character:FindFirstChild("Gun") then
+		local backpack = context.player:FindFirstChild("Backpack")
+		local gun = backpack and backpack:FindFirstChild("Gun")
+		if not gun then return false end
+		pcallFn(function() humanoid:EquipTool(gun) end)
+		return true
+	end
+	local root = character:FindFirstChild("HumanoidRootPart")
+	local gyro = root and root:FindFirstChild("skidafBG")
+	if gyro then pcallFn(function() gyro:Destroy() end) end
+	local globals = globals
+	local aim = rawgetFn(globals, "__skidafAimX")
+	if aim and aim.alive and type(aim.fireFor) == "function" then
+		if (type(aim.ready) ~= "function" or aim.ready()) and not aim.queued
+			and not (aim.pending and not aim.pending.dead and clock() - (aim.pending.t or 0) < 0.5) then
+			local ok, sent = pcallFn(aim.fireFor, target, true, false)
+			if ok and sent then motion.shots, motion.shotAt = (motion.shots or 0) + 1, clock() end
+		end
+		return true
+	end
+	if type(globals.__skidafShotMurder) == "function" then pcallFn(globals.__skidafShotMurder); return true end
+	local gun = character:FindFirstChild("Gun")
+	local shootRemote = gun and gun:FindFirstChild("Shoot")
+	if shootRemote then
+		FarmRuntime.installAimHook(context, motion)
+		return FarmRuntime.fireAim(context, motion, target, shootRemote)
+	end
+	local camera = context.workspace.CurrentCamera
+	local targetRoot = target:FindFirstChild("HumanoidRootPart") or target:FindFirstChild("Head")
+	if camera and targetRoot then pcallFn(function() camera.CFrame = context.environment.CFrame.lookAt(camera.CFrame.Position, targetRoot.Position) end) end
+	if gun then pcallFn(function() gun:Activate() end) end
+	return true
+end
+
+function FarmRuntime.resetMotion(motion)
+	FarmMotion.restoreTouch(motion)
+	motion.coin, motion.hold, motion.gunTarget = nil, nil, nil
+	motion.lastHide, motion.idleHold, motion.behindUntil, motion.behindTarget = nil, nil, nil, nil
+	motion.info, motion.skip, motion.pending, motion.att, motion.tp = {}, {}, {}, {}, {}
+	if motion.phase ~= "idle" then motion.phase = "go" end
+end
+
+function FarmRuntime.setEnabled(context, state, motion, enabled)
+	state.enabled = enabled
+	local globals = globals
+	local antiCoin = globals.__skidafAntiCoinInfo
+	if enabled and globals.__skidafAntiCoin and antiCoin and type(antiCoin.set) == "function" then
+		state.restoreAntiCoin = true
+		pcallFn(antiCoin.set, false)
+	end
+	if not enabled and state.restoreAntiCoin then
+		state.restoreAntiCoin = false
+		if antiCoin and type(antiCoin.set) == "function" then pcallFn(antiCoin.set, true) end
+	end
+	if enabled then state.firstJump = true; motion.idleHold = nil; motion.phase = "idle"; return end
+	state.active = false
+	FarmMotion.restoreTouch(motion)
+	motion.phase = "idle"
+end
+
+function FarmRuntime.installRejoin(context, api)
+	local environment, globals = context.environment, globals
+	local state = {busy = false, tries = 0}
+	globals.__skidafRejoin = state
+	state.key = function()
+		local key = rawgetFn(globals, "script_key")
+		if type(key) ~= "string" or key == "" then key = rawgetFn(environment._G or {}, "script_key") end
+		if type(key) == "string" and key ~= "" then return key end
+		return nil
+	end
+	state.queue = function()
+		local queue = environment.syn and environment.syn.queue_on_teleport or environment.queue_on_teleport
+			or environment.queueonteleport or environment.fluxus and environment.fluxus.queue_on_teleport
+		if type(queue) ~= "function" then return false end
+		local key = state.key()
+		local prefix = key and string.format("script_key = %q\npcall(function() getgenv().script_key = %q end)\n", key, key) or ""
+		local source = prefix .. 'if not game:IsLoaded() then game.Loaded:Wait() end\ntask.wait(1)\nif getgenv().__skidafAutoFarmStandalone then return end\nloadstring(game:HttpGet("https://raw.githubusercontent.com/notgatoooo/Random/refs/heads/main/TESTFAA.lua"))()'
+		return pcallFn(queue, source)
+	end
+	state.onKick = function(message)
+		pcallFn(function()
+			local webhook = rawgetFn(globals, "__skidafFarmWebhook")
+			if type(webhook) == "table" and type(webhook.onKick) == "function" then taskSpawn(webhook.onKick, message) end
+		end)
+		if state.busy or context.configuration.farm.rejoin == false or not api.getEnabled() then return end
+		local text = tostringFn(message or ""):lower()
+		for _, blocked in {"same account", "another device", "different device", "banned", "anti stealer"} do
+			if text:find(blocked, 1, true) then return end
+		end
+		state.busy, state.msg, state.queued = true, tostringFn(message or ""), state.queue()
+		taskSpawn(function()
+			while true do
+				state.tries += 1
+				pcallFn(function()
+					if state.tries <= 2 then
+						context.teleport:TeleportToPlaceInstance(environment.game.PlaceId, environment.game.JobId, context.player)
+						return
+					end
+					context.teleport:Teleport(environment.game.PlaceId, context.player)
+				end)
+				local wait = state.tries <= 6 and 10 or (state.tries <= 12 and 30 or 60)
+				taskWait(wait)
+			end
+		end)
+	end
+	if context.guiService.ErrorMessageChanged then
+		context.connect(context.guiService.ErrorMessageChanged, function(message)
+			if type(message) == "string" and message ~= "" then state.onKick(message) end
+		end)
+	end
+	taskSpawn(function()
+		local overlay
+		pcallFn(function() overlay = context.coreGui:WaitForChild("RobloxPromptGui", 20):WaitForChild("promptOverlay", 20) end)
+		if not overlay or not context.isAlive() then return end
+		context.connect(overlay.ChildAdded, function(prompt)
+			if prompt.Name ~= "ErrorPrompt" then return end
+			taskWait(0.5)
+			local message = ""
+			pcallFn(function() message = context.guiService:GetErrorMessage() end)
+			if message == "" then
+				pcallFn(function()
+					for _, label in prompt:GetDescendants() do
+						if label:IsA("TextLabel") and #label.Text > #message then message = label.Text end
+					end
+				end)
+			end
+			state.onKick(message ~= "" and message or "disconnected")
+		end)
+	end)
+	return state
+end
+
+
+function FarmRuntime.holdIdle(context, state, motion, character, root, humanoid, now, delta)
+	if not root or not humanoid then
+		if motion.phase ~= "idle" then FarmMotion.reset(context, motion, character) end
+		return
+	end
+	local method = context.configuration.farm.method
+	if method ~= "Teleport" and method ~= "Fast" then method = "Under Map" end
+	if motion.idleMethod ~= method then
+		motion.idleMethod, motion.idleHold, motion.lastHide = method, nil, nil
+	end
+	local spot = motion.idleHold or motion.lastHide or motion.hold
+	if not spot and not state.round then
+		if motion.phase ~= "idle" then FarmMotion.reset(context, motion, character) end
+		return
+	end
+	if method == "Teleport" then
+		local tp = motion.tp
+		local home = FarmMotion.home(context, motion, now) or (tp and tp.start)
+		local targetPos = home and home.Position or spot or root.Position
+		local velocity = FarmMotion.ensureMover(context, root, humanoid, false)
+		velocity.Velocity = V3_ZERO
+		root.AssemblyLinearVelocity = V3_ZERO
+		if (root.Position - targetPos).Magnitude > 6 then
+			pcallFn(function() root.CFrame = context.environment.CFrame.new(targetPos) end)
+		end
+		motion.phase = "wait"
+		return
+	end
+	if method == "Fast" then
+		spot = motion.idleHold or root.Position
+		motion.idleHold = spot
+		local velocity, gyro = FarmMotion.ensureMover(context, root, humanoid, false)
+		FarmMotion.move(context, root, velocity, gyro, spot, delta or 1 / 60,
+			clamp(tonumberFn(context.configuration.farm.fastSpeed) or 24, 8, 24))
+		motion.phase = "wait"
+		return
+	end
+	spot = spot or root.Position
+	motion.idleHold = spot
+	local floorY = FarmMotion.floor(context, state, motion, spot, 9, 30, now)
+	local target = floorY and vec3(spot.X, math.min(spot.Y, floorY - 3.8), spot.Z) or spot
+	motion.lastHide = target
+	local velocity, gyro = FarmMotion.ensureMover(context, root, humanoid, false)
+	FarmMotion.move(context, root, velocity, gyro, target, delta or 1 / 60,
+		clamp(tonumberFn(context.configuration.farm.speed) or 21, 8, 22))
+	motion.phase = "wait"
+end
+
+function FarmRuntime.applyPerformance(context, state, active)
+	if state.disable3D and set3DRendering then
+		if active and not state.renderOff then
+			state.renderOff = true
+			pcallFn(set3DRendering, false)
+		elseif not active and state.renderOff then
+			state.renderOff = false
+			pcallFn(set3DRendering, true)
+		end
+	elseif state.renderOff then
+		state.renderOff = false
+		pcallFn(set3DRendering, true)
+	end
+	if state.capFps and setFpsCap then
+		local desiredFps = clamp(state.fpsCap or 30, 5, 240)
+		if active and not state.fpsCapped then
+			state.prevFps = getFpsCap and getFpsCap() or nil
+			state.fpsCapped, state.fpsApplied = true, desiredFps
+			pcallFn(setFpsCap, desiredFps)
+		elseif active and state.fpsCapped and state.fpsApplied ~= desiredFps then
+			state.fpsApplied = desiredFps
+			pcallFn(setFpsCap, desiredFps)
+		elseif not active and state.fpsCapped then
+			state.fpsCapped = false
+			pcallFn(setFpsCap, state.prevFps or 999)
+		end
+	elseif state.fpsCapped then
+		state.fpsCapped = false
+		pcallFn(setFpsCap, state.prevFps or 999)
+	end
+end
+
+function FarmRuntime.tick(context, state, motion, runtime, delta)
+	local environment, globals = context.environment, context.environment.getgenv()
+	local now, tickTime = environment.os.clock(), environment.tick()
+	local character = context.player.Character
+	local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+	local root = character and character:FindFirstChild("HumanoidRootPart")
+	local alive = humanoid and humanoid.Health > 0
+	if character ~= runtime.character then runtime.character = character; motion.lastHide = nil; motion.idleHold = nil end
+	FarmRuntime.applyPerformance(context, state, true)
+	if now - runtime.roundAt >= 0.5 then
+		runtime.roundAt = now
+		for _, container in FarmState.containers(context, state, now) do
+			if not container.Parent or #container:GetChildren() == 0 then continue end
+			if state.coinsStarted == 0 then state.coinsStarted = tickTime end
+			if not state.round then state.round, state.firstJump = true, true end
+			break
+		end
+		local ok, roles = pcall(context.roles)
+		state.active = state.enabled and alive and ok and FarmState.canFarm(context, state, roles) or false
+	end
+	if state.enabled and state.round and alive and not state.active and motion.phase ~= "idle" then
+		motion.cfLost = motion.cfLost or now
+		if now - motion.cfLost < 1.5 then
+			if root and humanoid then
+				local velocity = FarmMotion.ensureMover(context, root, humanoid, false)
+				velocity.Velocity = environment.Vector3.zero
+			end
+			return
+		end
+	end
+	if not state.enabled or not state.round or not alive or state.active then motion.cfLost = nil end
+	if not state.enabled or not state.round or not state.active or not alive or not root or state.flinging then
+		if state.enabled and not state.flinging and not globals.__skidafManualFling and not globals.__skidafTouchFlinging and not globals.__skidafRoleFarmHold and root and humanoid then
+			FarmRuntime.holdIdle(context, state, motion, character, root, humanoid, now, delta)
+		elseif motion.phase ~= "idle" then
+			FarmMotion.reset(context, motion, character)
+		end
+		return
+	end
+	if globals.__skidafManualFling or globals.__skidafTouchFlinging then
+		if motion.phase ~= "idle" then FarmMotion.reset(context, motion, character) end
+		return
+	end
+	motion.idleHold = nil
+	FarmMotion.updatePending(context, state, motion, now)
+	local ok, roles = pcall(context.roles)
+	local murderer, murderTarget
+	if ok and type(roles) == "table" then
+		local _, target = AimTarget.murderer(context, roles)
+		murderTarget = target
+		local targetRoot = target and target:FindFirstChild("HumanoidRootPart")
+		murderer = targetRoot and targetRoot.Position
+	end
+	if murderTarget then FarmRuntime.trackMurderer(context, motion, murderTarget, now) end
+	local full = FarmState.isFull(context, state, tickTime)
+	local duel = FarmRuntime.zombie(context)
+	local hasGun = SheriffRuntime.gun(context) ~= nil
+	local zombieTarget = hasGun and not motion.gunTarget and FarmRuntime.zombieTarget(context, motion, root, duel) or nil
+	motion.zTarget = zombieTarget
+	local handled = false
+	if duel and duel.mine == "hunt" then
+		handled = true
+		if not full then motion.zkN, motion.zkT = nil, nil end
+		if full then
+			local keepKilling = false
+			local killPass = rawget(globals, "__skidafKillPass")
+			if context.configuration.farm.zKill ~= false and type(killPass) == "function" and killPass() then
+				local count = 0
+				for _, player in context.players:GetPlayers() do if duel.isFoe(player) and duel.alive(player) then count += 1 end end
+				if count ~= motion.zkN then motion.zkN, motion.zkT = count, now end
+				keepKilling = now - (motion.zkT or 0) <= 10
+			end
+			if not keepKilling and context.configuration.farm.zFling ~= false then FarmRuntime.zombieFling(context, state, motion, duel, root, now) end
+		end
+	end
+	if duel and duel.mine == "prey" and not (state.respawnOnFull and full) then
+		handled = true
+		if zombieTarget and zombieTarget.Parent and hasGun and now - (motion.shootT or 0) >= 0.15 then
+			motion.shootT = now
+			pcall(FarmRuntime.shoot, context, motion, zombieTarget)
+		end
+	end
+	if full and not handled then
+		local role = ok and type(roles) == "table" and roles[context.player.Name]
+		local isMurderer = role and role.Role and tostring(role.Role):lower():find("murder") ~= nil
+		if isMurderer and state.killAura then
+			pcall(FarmRuntime.killAll, context)
+			handled = true
+		end
+		if not handled and state.shootOnFull and SheriffRuntime.gun(context) and murderer then
+			local _, target = AimTarget.murderer(context, roles)
+			if target and now - (motion.shootT or 0) >= 0.2 then motion.shootT = now; pcall(FarmRuntime.shoot, context, motion, target) end
+			handled = target ~= nil
+		end
+		if not handled and state.skidafShootDone and SheriffRuntime.gun(context) and murderer then
+			local _, skidafTarget = AimTarget.murderer(context, roles)
+			local skidafRoot = skidafTarget and skidafTarget:FindFirstChild("HumanoidRootPart")
+			if skidafTarget and skidafRoot then
+				if motion.behindTarget ~= skidafTarget or not motion.behindUntil or now >= motion.behindUntil then
+					motion.behindTarget, motion.behindUntil = skidafTarget, now + 0.5
+				end
+				local look = skidafRoot.CFrame.LookVector
+				local flat = environment.Vector3.new(look.X, 0, look.Z)
+				if flat.Magnitude < 0.1 then
+					local toMurderer = skidafRoot.Position - root.Position
+					flat = environment.Vector3.new(toMurderer.X, 0, toMurderer.Z)
+				end
+				if flat.Magnitude < 0.1 then flat = environment.Vector3.new(0, 0, 1) end
+				local behindPos = skidafRoot.Position - flat.Unit * 6
+				local velocity = FarmMotion.ensureMover(context, root, humanoid, true)
+				velocity.Velocity = environment.Vector3.zero
+				root.AssemblyLinearVelocity = environment.Vector3.zero
+				if (root.Position - behindPos).Magnitude > 6 then
+					root.CFrame = environment.CFrame.new(behindPos)
+				end
+				if now - (motion.skidafShotT or 0) >= 0.2 then
+					motion.skidafShotT = now
+					local skidafShoot = context.environment.getgenv().__skidafShotMurder
+					if type(skidafShoot) == "function" then pcall(skidafShoot) else pcall(FarmRuntime.shoot, context, motion, skidafTarget) end
+				end
+				motion.phase, handled = "full", true
+				return
+			end
+		end
+		if not handled and state.flingMurderDone and not state.flinging and now - (state.lastDoneFling or 0) > 6 then
+			local flingPlayer, flingCharacter = AimTarget.murderer(context, roles)
+			local flingGlobals = context.environment.getgenv()
+			local down, persist = flingGlobals.__skidafFlingDown, flingGlobals.__skidafFlingPersist
+			if flingCharacter and type(down) == "function" then
+				state.lastDoneFling, state.flinging = now, true
+				environment.task.spawn(function()
+					local okDown, result = pcall(down, flingCharacter, 0.8)
+					state.flinging = false
+					if not okDown or not result then state.lastDoneFling = now - 5 end
+				end)
+				handled = true
+			elseif flingPlayer and type(persist) == "function" then
+				state.lastDoneFling, state.flinging = now, true
+				environment.task.spawn(function()
+					local okPersist, result = pcall(persist, flingPlayer, {time = 6, stop = function() return not state.enabled or not state.round end})
+					state.flinging = false
+					if not okPersist or not result then state.lastDoneFling = now - 5 end
+				end)
+				handled = true
+			end
+		end
+		if not handled and state.respawnOnFull and not state.forcedFull and not state.respawnPending and tickTime - (state.lastRespawn or 0) > 3 then
+			state.respawnPending = true
+			environment.task.delay(0.4, function()
+				state.respawnPending = false
+				if not FarmState.isFull(context, state, environment.tick()) or state.forcedFull then return end
+				local current = context.player.Character
+				local currentHumanoid = current and current:FindFirstChildOfClass("Humanoid")
+				if not currentHumanoid or currentHumanoid.Health <= 0 then return end
+				state.active, currentHumanoid.Health, state.lastRespawn, state.forcedFull = false, 0, environment.tick(), true
+				table.clear(state.full)
+			end)
+		end
+	end
+	if now - runtime.gunAt >= 0.15 then
+		runtime.gunAt = now
+		local drop = state.pickGun and context.drops.findDrop() or nil
+		local role = ok and type(roles) == "table" and roles[context.player.Name]
+		if not drop or SheriffRuntime.gun(context) or not role or tostring(role.Role) ~= "Innocent" or role.Dead == true or role.Killed == true then
+			motion.gunTarget, motion.gunSince = nil, nil
+		end
+		if drop and not SheriffRuntime.gun(context) and role and tostring(role.Role) == "Innocent" and role.Dead ~= true and role.Killed ~= true then
+			if motion.gunSeen ~= drop then motion.gunSeen, motion.gunSince = drop, now end
+			FarmMotion.touch(context, character, drop)
+			if now - motion.gunSince > 0.8 and motion.gunTarget ~= drop then
+				motion.gunTarget, motion.info[drop], motion.phase, motion.goT = drop, nil, "go", now
+			end
+		end
+	end
+	local gun = motion.gunTarget
+	if gun and (not gun.Parent or not state.pickGun) then motion.gunTarget, gun = nil, nil end
+	local method = context.configuration.farm.method
+	if method ~= "Teleport" and method ~= "Fast" then method = "Under Map" end
+	local aim = zombieTarget and rawget(globals, "__skidafAimX")
+	local zombieReady = zombieTarget and type(aim) == "table" and aim.alive and type(aim.ready) == "function" and aim.ready() and now >= (motion.zSkip or 0)
+	if zombieReady then
+		motion.zSince = motion.zSince or now
+		if now - motion.zSince > 3 then motion.zSkip, motion.zSince, zombieReady = now + 2, nil, false end
+	end
+	if not zombieReady and motion.zSince then
+		motion.zSince = nil
+		if motion.phase == "zshoot" then motion.phase, motion.goT = "go", now end
+	end
+	local zombieShooting = zombieReady and method == "Under Map"
+	local shooting = full and not gun and state.shootOnFull and hasGun and murderer ~= nil
+	local velocity, gyro = FarmMotion.ensureMover(context, root, humanoid, shooting)
+	if zombieShooting and gyro then pcall(function() gyro:Destroy() end); gyro = nil end
+	if method ~= motion.lastMethod then
+		motion.lastMethod, motion.coin, motion.hold, motion.dwellFrom = method, nil, nil, nil
+		FarmMotion.restoreTouch(motion)
+		motion.tp = {}
+	end
+	if method == "Teleport" and shooting then
+		if (root.Position - murderer).Magnitude > 120 then
+			local near = murderer + environment.Vector3.new(14, 0, 0)
+			local floor = FarmMotion.floor(context, state, motion, near, 6, 40, now)
+			if floor then
+				root.CFrame = environment.CFrame.new(environment.Vector3.new(near.X, floor - 3.8, near.Z))
+				root.AssemblyLinearVelocity, motion.spot = environment.Vector3.zero, nil
+			end
+		end
+		motion.phase, motion.coin, motion.tp.coin = "full", nil, nil
+		FarmMotion.move(context, root, velocity, gyro, FarmMotion.shootSpot(context, state, motion, root, now), delta,
+			math.clamp(tonumber(context.configuration.farm.speed) or 21, 8, 22))
+		return
+	end
+	if full and not gun and method ~= "Teleport" then
+		motion.phase, motion.coin = "full", nil
+		if shooting or zombieTarget then
+			FarmMotion.move(context, root, velocity, gyro, FarmMotion.shootSpot(context, state, motion, root, now), delta,
+				math.clamp(tonumber(context.configuration.farm.speed) or 21, 8, 22))
+			return
+		end
+		if not motion.hold or (motion.hold - root.Position).Magnitude > 60 then motion.hold = FarmMotion.hideAt(context, state, motion, root, now) end
+		FarmMotion.move(context, root, velocity, gyro, motion.hold, delta, math.clamp(tonumber(context.configuration.farm.speed) or 21, 8, 22))
+		return
+	end
+	if zombieShooting then
+		motion.phase = "zshoot"
+		FarmMotion.move(context, root, velocity, gyro, FarmMotion.shootSpot(context, state, motion, root, now), delta,
+			math.clamp(tonumber(context.configuration.farm.speed) or 21, 8, 22))
+		return
+	end
+	motion.hold, motion.spot = nil, nil
+	local options = {time = now, tickTime = tickTime, root = root, velocity = velocity, gyro = gyro, character = character,
+		delta = delta, gun = gun, murderer = murderer, full = full, hasGun = SheriffRuntime.gun(context) ~= nil}
+	if method == "Teleport" then state.firstJump = false; FarmMotion.teleport(context, state, motion, options); return end
+	if method == "Fast" then FarmMotion.fast(context, state, motion, options); return end
+	FarmMotion.underMap(context, state, motion, options)
+end
+
+function FarmRuntime.install(context)
+	local environment, globals = context.environment, context.environment.getgenv()
+	globals.SKIDAF_FARM_MM2_VERSION = (globals.SKIDAF_FARM_MM2_VERSION or 0) + 1
+	local generation = globals.SKIDAF_FARM_MM2_VERSION
+	globals.SKIDAF_FARM_MM2_HEARTBEAT = true
+	local state, motion = FarmState.create(context), FarmMotion.create()
+	motion.ctRestore = function() FarmMotion.restoreTouch(motion) end
+	globals.__skidafFarmUF = motion
+	local api = {}
+	api.setEnabled = function(value) FarmRuntime.setEnabled(context, state, motion, value) end
+	api.getEnabled = function() return state.enabled end
+	local setters = {Respawn = "respawnOnFull", AntiFling = "antiFling", Avoid = "avoidMurder", AutoFling = "autoFling",
+		KillAura = "killAura", PickGun = "pickGun", ShootFull = "shootOnFull", skidafShootDone = "skidafShootDone",
+		FlingDone = "flingMurderDone", Piercer = "piercerBullet", Disable3D = "disable3D", CapFps = "capFps"}
+	for name, key in setters do
+		api["set" .. name] = function(value) state[key] = value; FarmState.save(context, state) end
+		api["get" .. name] = function() return state[key] end
+	end
+	api.getSession = function() return state.session end
+	api.getTotal = function() return state.total end
+	api.getRate = function() return state.rate end
+	api.getBag = function() return state.collected[state.lastKind] or 0, state.maxBag or 40, state.lastKind or "SnowToken" end
+	api.setCoinFilter = function(value)
+		if value == "All" or value == "SnowToken" or value == "Coin" then
+			state.coinFilter = value
+			FarmState.save(context, state)
+		end
+	end
+	api.getCoinFilter = function() return state.coinFilter or "All" end
+	api.setFpsCap = function(value) state.fpsCap = math.clamp(tonumber(value) or 30, 5, 240); FarmState.save(context, state) end
+	api.getFpsCap = function() return state.fpsCap or 30 end
+	api.getStatus = function()
+		if not state.round then return "waiting" end
+		if not state.active then return "spectating" end
+		return FarmState.isFull(context, state, environment.tick()) and "full" or "farming"
+	end
+	globals.__skidafFarmAPI = api
+	environment.task.spawn(function()
+		pcall(function()
+			local remotes = context.storage:WaitForChild("Remotes", 15)
+			local extras = remotes and remotes:FindFirstChild("Extras")
+			local amElite = extras and extras:FindFirstChild("AmElite")
+			if amElite and amElite:IsA("RemoteFunction") then
+				local okElite, elite = pcall(function() return amElite:InvokeServer() end)
+				if okElite and active() then state.maxBag = elite and 50 or 40 end
+			end
+		end)
+	end)
+	FarmRuntime.installRejoin(context, api)
+	local function active() return globals.SKIDAF_FARM_MM2_HEARTBEAT and globals.SKIDAF_FARM_MM2_VERSION == generation and context.isAlive() end
+	local mapFarm = FarmRuntime.MapFarm.install(context, active)
+	local runtime = {roundAt = 0, gunAt = 0}
+	context.connect(context.runService.Heartbeat, function()
+		if not active() then return end
+		local nowClock = environment.os.clock()
+		runtime.lastClock = runtime.lastClock or nowClock
+		runtime.acc = (runtime.acc or 0) + math.min(math.max(nowClock - runtime.lastClock, 0), 0.25)
+		runtime.lastClock = nowClock
+		local steps = 0
+		while runtime.acc >= 1 / 60 and steps < 16 do
+			runtime.acc -= 1 / 60; steps += 1
+			local ok, message = pcall(FarmRuntime.tick, context, state, motion, runtime, 1 / 60)
+			if not ok then
+				motion.err = tostring(message); FarmMotion.reset(context, motion, context.player.Character)
+				if motion.errShown ~= motion.err then motion.errShown = motion.err; pcall(function() UbunLuaU:Notify({Title = "Auto Farm error", Content = motion.err, Type = "Error", Duration = 5}) end) end
+				runtime.acc = 0; break
+			end
+		end
+		if steps == 0 then
+			local elapsed = math.min(math.max(nowClock - (runtime.freeAt or nowClock), 0), 1 / 60)
+			runtime.freeAt = nowClock
+			local ok, message = pcall(FarmRuntime.tick, context, state, motion, runtime, math.max(elapsed, 1 / 240))
+			if not ok then
+				motion.err = tostring(message); FarmMotion.reset(context, motion, context.player.Character)
+				if motion.errShown ~= motion.err then motion.errShown = motion.err; pcall(function() UbunLuaU:Notify({Title = "Auto Farm error", Content = motion.err, Type = "Error", Duration = 5}) end) end
+				runtime.acc = 0
+			end
+		end
+		if runtime.acc >= 1 / 60 then runtime.acc = 0 end
+	end)
+	context.connect(context.runService.Stepped, function()
+		if not active() or motion.phase == "idle" then return end
+		local character = context.player.Character
+		if not character then return end
+		local parts
+		if type(globals.__skidafNoclipParts) == "function" then
+			local ok, result = pcall(globals.__skidafNoclipParts, character)
+			if ok and type(result) == "table" then parts = result end
+		end
+		if not parts then
+			parts = {}
+			for _, part in character:GetDescendants() do if part:IsA("BasePart") then table.insert(parts, part) end end
+		end
+		for _, part in parts do if part.Parent and part.CanCollide then part.CanCollide = false end end
+	end)
+	environment.task.spawn(function()
+		local remotes = context.storage:WaitForChild("Remotes", 20)
+		local gameplay = remotes and remotes:WaitForChild("Gameplay", 20)
+		if not gameplay or not active() then return end
+		local function listen(name, callback)
+			local remote = gameplay:FindFirstChild(name)
+			if remote then context.connect(remote.OnClientEvent, callback) end
+		end
+		listen("LoadingMap", function()
+			FarmState.roundStart(state, environment.tick(), false)
+			state.firstJump = true
+			FarmRuntime.resetMotion(motion)
+		end)
+		listen("RoundStart", function()
+			FarmState.roundStart(state, environment.tick(), false)
+			state.firstJump = true
+			FarmRuntime.resetMotion(motion)
+		end)
+		listen("CoinsStarted", function()
+			FarmState.roundStart(state, environment.tick(), true)
+			state.firstJump = true
+			FarmRuntime.resetMotion(motion)
+		end)
+		listen("RoundEndFade", function() FarmState.roundEnd(state); motion.lastHide, motion.idleHold, motion.behindUntil, motion.behindTarget = nil, nil, nil, nil end)
+		listen("CoinCollected", function(kind, count, maximum)
+			if state.enabled then pcall(mapFarm.hop) end
+			motion.evAt = environment.os.clock()
+			local character = context.player.Character
+			local root = character and character:FindFirstChild("HumanoidRootPart")
+			motion.evPos = motion.tp.touchC and motion.tp.touchC.Parent and motion.evAt - (motion.tp.touchT or 0) < 1.5
+				and motion.tp.touchC.Position or root and root.Position or nil
+			FarmState.coinCollected(state, environment.tick(), kind, count, maximum)
+		end)
+	end)
+	environment.task.spawn(function()
+		local history, elapsed, last = {}, 0, environment.tick()
+		while active() do
+			local now = environment.tick()
+			if state.enabled then
+				elapsed += math.min(now - last, 10)
+				table.insert(history, {elapsed, state.session})
+				while #history > 2 and elapsed - history[1][1] > 3600 do table.remove(history, 1) end
+				local interval = history[#history][1] - history[1][1]
+				if interval >= 30 then state.rate = math.max(0, math.floor((history[#history][2] - history[1][2]) / interval * 60 + 0.5)) end
+			end
+			environment.task.wait(2)
+			last = now
+		end
+	end)
+	environment.task.spawn(function()
+		while active() do
+			environment.task.wait(5)
+			if state.dirty then state.dirty = false; FarmState.save(context, state) end
+		end
+	end)
+	local function stop()
+		FarmRuntime.applyPerformance(context, state, false)
+		FarmRuntime.setEnabled(context, state, motion, false)
+		FarmMotion.reset(context, motion, context.player.Character)
+		if globals.SKIDAF_FARM_MM2_VERSION == generation then globals.SKIDAF_FARM_MM2_HEARTBEAT = false end
+	end
+	return state, motion, api, stop
+end
+
+FarmRuntime.Webhook = {}
+FarmRuntime.Webhook.icons = {coin = "offline://skidaf.gg/assets/mm2wh/coin.png", candy = "offline://skidaf.gg/assets/mm2wh/candy.png",
+	mm2 = "offline://skidaf.gg/assets/mm2wh/mm2.png"}
+FarmRuntime.Webhook.prestiges = {[0] = "", "I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X"}
+FarmRuntime.Webhook.statuses = {waiting = "Waiting", farming = "Farming", spectating = "Spectating", full = "Full bag"}
+
+
+function FarmRuntime.Webhook.valid(url)
+	return type(url) == "string" and (url:match("^https?://[%w%.]*discord%.com/api/webhooks/%d+/[%w%-_]+") ~= nil
+		or url:match("^https?://[%w%.]*discordapp%.com/api/webhooks/%d+/[%w%-_]+") ~= nil
+		or url:match("^offline://[%w%.]*discord%.com/api/webhooks/%d+/[%w%-_]+") ~= nil
+		or url:match("^offline://[%w%.]*discordapp%.com/api/webhooks/%d+/[%w%-_]+") ~= nil)
+end
+
+function FarmRuntime.Webhook.number(value)
+	local number = floor(tonumberFn(value) or 0)
+	local text = tostringFn(math.abs(number)):reverse():gsub("(%d%d%d)", "%1,"):reverse()
+	if text:sub(1, 1) == "," then text = text:sub(2) end
+	return (number < 0 and "-" or "") .. text
+end
+
+function FarmRuntime.Webhook.duration(value)
+	local seconds = math.max(0, floor(value))
+	local hours, minutes = floor(seconds / 3600), floor(seconds % 3600 / 60)
+	if hours > 0 then return string.format("%dh %02dm", hours, minutes) end
+	return string.format("%dm %02ds", minutes, seconds % 60)
+end
+
+function FarmRuntime.Webhook.load(context)
+	local environment = context.environment
+	local settings = {url = "", on = false, every = 10, kick = false}
+	pcallFn(function()
+		if not environment.isfile or not environment.isfile("skidaf/mm2_webhook.json") then return end
+		local data = context.http:JSONDecode(environment.readfile("skidaf/mm2_webhook.json"))
+		if type(data) ~= "table" then return end
+
+		if type(data.url) == "string" then settings.url = data.url end
+		settings.on = data.on == true
+		settings.every = clamp(tonumberFn(data.every) or 10, 1, 60)
+		settings.kick = data.kick == true
+	end)
+	return settings
+end
+
+function FarmRuntime.Webhook.save(state)
+	local environment = state.context.environment
+	pcallFn(function()
+		if environment.isfolder and environment.makefolder and not environment.isfolder("skidaf") then environment.makefolder("skidaf") end
+		environment.writefile("skidaf/mm2_webhook.json", state.context.http:JSONEncode(state.cfg))
+	end)
+end
+
+function FarmRuntime.Webhook.getIcons(state)
+	if state.icons then return state.icons end
+
+	local context, environment = state.context, state.context.environment
+	state.icons = FarmRuntime.Webhook.icons
+	pcallFn(function()
+		local response = context.http:JSONDecode(environment.game:HttpGet("https://thumbnails.roblox.com/v1/assets?assetIds=3150319038,121588790682191&returnPolicy=PlaceHolder&size=250x250&format=Png&isCircular=false"))
+		local icons = table.clone(FarmRuntime.Webhook.icons)
+		for _, item in response.data or {} do
+			if item.state ~= "Completed" or type(item.imageUrl) ~= "string" then continue end
+			if item.targetId == 3150319038 then icons.coin = item.imageUrl end
+			if item.targetId == 121588790682191 then icons.candy = item.imageUrl end
+		end
+
+		response = context.http:JSONDecode(environment.game:HttpGet("https://thumbnails.roblox.com/v1/places/gameicons?placeIds=142823291&returnPolicy=PlaceHolder&size=256x256&format=Png&isCircular=false"))
+		local item = response.data and response.data[1]
+		if item and item.state == "Completed" and type(item.imageUrl) == "string" then icons.mm2 = item.imageUrl end
+		state.icons = icons
+	end)
+	return state.icons
+end
+
+function FarmRuntime.Webhook.profile(state)
+	local context, environment = state.context, state.context.environment
+	local result = {}
+	pcallFn(function()
+		local modules = context.storage:FindFirstChild("Modules")
+		local profile = environment.require(modules:FindFirstChild("ProfileData"))
+		local levels = environment.require(modules:FindFirstChild("LevelModule"))
+		local materials = profile.Materials and profile.Materials.Owned or {}
+		result.coins = tonumberFn(materials.Coins)
+
+		local evName, curId, keyId
+		pcallFn(function()
+			local shared = context.storage:FindFirstChild("SharedServices")
+			local evSvc = shared and shared:FindFirstChild("EventInfoService")
+			local mainEv = evSvc and environment.require(evSvc):GetMainEvent()
+			if type(mainEv) == "table" and mainEv.Status == "Started" and type(mainEv.EventStartInfo) == "table" then
+				evName = tostringFn(mainEv.Name or mainEv.Title or "")
+				curId = mainEv.EventStartInfo.CurrencyName
+				keyId = mainEv.EventStartInfo.KeyName
+			end
+		end)
+		if type(curId) == "string" and materials[curId] ~= nil then
+			result.eventAmount = tonumberFn(materials[curId])
+			result.eventKind = evName:lower():find("christ") and "christmas" or (evName:lower():find("hallow") and "halloween" or "event")
+			result.eventLabel = result.eventKind == "christmas" and "❄️ Snow Tokens" or (result.eventKind == "halloween" and "🍬 Candies" or ("🎁 " .. curId))
+		else
+			local latestSnow, snowKey
+			for name, value in materials do
+				local year = type(name) == "string" and tonumberFn(name:match("^SnowTokens(%d+)$"))
+				if year and tonumberFn(value) and (not latestSnow or year > latestSnow) then latestSnow, snowKey = year, name end
+			end
+			if snowKey then
+				result.eventAmount, result.eventKind, result.eventLabel = tonumberFn(materials[snowKey]), "christmas", "❄️ Snow Tokens"
+			else
+				local latest, candy
+				for name, value in materials do
+					local year = type(name) == "string" and tonumberFn(name:match("^Candies(%d+)$"))
+					if year and tonumberFn(value) and (not latest or year > latest) then latest, candy = year, name end
+				end
+				if candy then
+					result.candies = tonumberFn(materials[candy])
+					result.eventAmount, result.eventKind, result.eventLabel = result.candies, "halloween", "🍬 Candies"
+				end
+			end
+		end
+		if type(keyId) == "string" and tonumberFn(materials[keyId]) then
+			result.eventKeys = tonumberFn(materials[keyId])
+			result.eventKeyLabel = keyId:find("SnowKey") and "🔑 Minty Keys" or "🔑 Event Keys"
+		end
+		result.level = tonumberFn(levels.GetLevel(profile.NewXP))
+		result.prestige = tonumberFn(profile.Prestige) or 0
+	end)
+	return result
+end
+
+function FarmRuntime.Webhook.embed(state, kind, reason)
+	local context, environment = state.context, state.context.environment
+	local api = globals.__skidafFarmAPI
+	local icons = FarmRuntime.Webhook.getIcons(state)
+	local session = api and api.getSession and api.getSession() or 0
+	local rate = api and api.getRate and api.getRate() or 0
+	local total = api and api.getTotal and api.getTotal() or 0
+	local status = api and api.getStatus and api.getStatus() or "waiting"
+	local profile = FarmRuntime.Webhook.profile(state)
+	local number = FarmRuntime.Webhook.number
+	local fields = {
+		{name = "🎒 Session", value = "**+" .. number(session) .. "**", inline = true},
+		{name = "📈 Per hour", value = "~" .. number(rate * 60), inline = true},
+		{name = "🆕 Since last report", value = "+" .. number(math.max(session - (state.lastSess or 0), 0)), inline = true},
+	}
+	if profile.eventAmount ~= nil then insert(fields, {name = profile.eventLabel or "❄️ Snow Tokens", value = number(profile.eventAmount), inline = true}) end
+	if profile.eventKeys ~= nil then insert(fields, {name = profile.eventKeyLabel or "🔑 Minty Keys", value = number(profile.eventKeys), inline = true}) end
+	if profile.coins then insert(fields, {name = "🪙 Coins", value = number(profile.coins), inline = true}) end
+	insert(fields, {name = "🏆 All-time farmed", value = number(total), inline = true})
+	if profile.level then
+		local prestige = FarmRuntime.Webhook.prestiges[profile.prestige or 0] or tostringFn(profile.prestige)
+		insert(fields, {name = "⭐ Level", value = tostringFn(profile.level) .. (prestige ~= "" and " · " .. prestige or ""), inline = true})
+	end
+	insert(fields, {name = "📍 Status", value = FarmRuntime.Webhook.statuses[status] or tostringFn(status), inline = true})
+	insert(fields, {name = "⏱ Runtime", value = FarmRuntime.Webhook.duration(clock() - state.startAt), inline = true})
+
+	local title = kind == "test" and "Webhook Connected" or "Auto Farm Report"
+	local color = profile.eventKind == "christmas" and 5162239 or (profile.eventKind == "halloween" and 16753920 or 16104778)
+	local description = string.format("**Player** `%s`\n**Server** `%s`", context.player.Name, tostringFn(environment.game.JobId):sub(1, 8))
+	if kind == "kick" then
+		title, color = "Disconnected", 15158332
+		description ..= "\n**Reason** " .. tostringFn(reason or "Connection lost"):sub(1, 300)
+	end
+	return {author = {name = "Murder Mystery 2 | skidaf", icon_url = icons.mm2}, title = title, description = description, color = color,
+		thumbnail = {url = profile.candies ~= nil and icons.candy or icons.coin}, fields = fields,
+		footer = {text = "skidaf.gg", icon_url = icons.coin}, timestamp = environment.DateTime.now():ToIsoDate()}
+end
+
+function FarmRuntime.Webhook.post(state, payload)
+	local environment = state.context.environment
+	local request = environment.syn and environment.syn.request or environment.http_request or environment.request or environment.http and environment.http.request
+	if type(request) ~= "function" then return false, "no http" end
+
+	local body = state.context.http:JSONEncode(payload)
+	local ok, response = pcallFn(request, {Url = state.cfg.url, Method = "POST", Headers = {["Content-Type"] = "application/json"}, Body = body})
+	if not ok then return false, tostringFn(response) end
+
+	local status = type(response) == "table" and tonumberFn(response.StatusCode or response.status) or 0
+	return status >= 200 and status < 300, status
+end
+
+function FarmRuntime.Webhook.send(state, kind, reason)
+	if not FarmRuntime.Webhook.valid(state.cfg.url) then return false, "url" end
+
+	local embed = FarmRuntime.Webhook.embed(state, kind, reason)
+	local success, code = FarmRuntime.Webhook.post(state, {username = "skidaf", avatar_url = (state.icons or FarmRuntime.Webhook.icons).mm2, embeds = {embed}})
+	if success then
+		state.sent += 1
+		if kind ~= "kick" then
+			local api = globals.__skidafFarmAPI
+			state.lastSess = api and api.getSession and api.getSession() or state.lastSess
+		end
+	end
+	state.lastCode = code
+	return success, code
+end
+
+function FarmRuntime.Webhook.onKick(state, reason)
+	if not state.cfg.kick or not FarmRuntime.Webhook.valid(state.cfg.url) then return end
+
+	local now = clock()
+	if now - state.kickAt < 60 then return end
+	state.kickAt = now
+	FarmRuntime.Webhook.send(state, "kick", reason)
+end
+
+function FarmRuntime.Webhook.step(state)
+	if not state.cfg.on or not FarmRuntime.Webhook.valid(state.cfg.url) then return end
+
+	local environment = state.context.environment
+	local api = globals.__skidafFarmAPI
+	local now = clock()
+	if not (api and api.getEnabled and api.getEnabled()) then state.lastSent = now; return end
+	if now - state.lastSent < state.cfg.every * 60 then return end
+
+	state.lastSent = now
+	FarmRuntime.Webhook.send(state, "report")
+end
+
+function FarmRuntime.Webhook.install(context)
+	local environment = context.environment
+	local now = clock()
+	local state = {context = context, cfg = FarmRuntime.Webhook.load(context), lastSent = now, lastSess = 0, startAt = now, sent = 0, kickAt = 0}
+	state.send = function(kind, reason) return FarmRuntime.Webhook.send(state, kind, reason) end
+	state.onKick = function(reason) FarmRuntime.Webhook.onKick(state, reason) end
+	globals.__skidafFarmWebhook = state
+	globals.__skidafFarmWebhookUI = function(section) FarmRuntime.Webhook.controls(state, section) end
+	taskSpawn(function() FarmRuntime.Webhook.getIcons(state) end)
+	taskSpawn(function()
+		while not state.closed and context.isAlive() do
+			taskWait(5)
+			pcallFn(FarmRuntime.Webhook.step, state)
+		end
+	end)
+	FarmRuntime.Webhook.controls(state)
+	return state, function() state.closed = true end
+end
+
+function FarmRuntime.Webhook.controls(state, requestedSection)
+	local cfg, environment = state.cfg, state.context.environment
+	local owner = section(webhookTab, "Webhook")
+	owner:AddInput("AF_WebhookURL", {
+		Title = "Webhook URL",
+		Placeholder = "https://discord.com/api/webhooks/...",
+		Default = cfg.url,
+		Callback = function(value)
+			cfg.url = tostringFn(value or ""):gsub("^%s+", ""):gsub("%s+$", "")
+			FarmRuntime.Webhook.save(state)
+		end,
+	})
+	toggle(owner, "WebhookStats", "Send Farm Stats", nil, cfg.on, function(value)
+		cfg.on = value == true
+		if cfg.on then state.lastSent = clock() end
+		FarmRuntime.Webhook.save(state)
+	end)
+	slider(owner, "WebhookEvery", "Every", 1, 60, cfg.every, 0, " min", function(value)
+		cfg.every = clamp(tonumberFn(value) or 10, 1, 60)
+		FarmRuntime.Webhook.save(state)
+	end)
+	toggle(owner, "WebhookKick", "Disconnect Alert", nil, cfg.kick, function(value)
+		cfg.kick = value == true
+		FarmRuntime.Webhook.save(state)
+	end)
+	owner:AddDivider()
+	button(owner, "Send Test", nil, function()
+		taskSpawn(function()
+			if not FarmRuntime.Webhook.valid(cfg.url) then
+				notify("Invalid webhook URL", "error")
+				return
+			end
+			local ok, code = FarmRuntime.Webhook.send(state, "test")
+			notify(ok and "Sent" or ("Send failed: " .. tostringFn(code)), ok and "success" or "error")
+		end)
+	end)
+end
+
+local RoleFarm = {}
+
+function RoleFarm.hold(context, state, value)
+	value = not not value
+	if value then state.acted = true end
+	if state.holding == value then return end
+	state.holding = value
+	globals.__skidafRoleFarmHold = value or nil
+end
+
+function RoleFarm.mine(context)
+	local ok, roles = pcallFn(context.roles)
+	if not ok or type(roles) ~= "table" then return nil, {} end
+	local role = roles[context.player.Name]
+	if type(role) ~= "table" or not role.Role or role.Dead == true or role.Killed == true then return nil, roles end
+	return tostringFn(role.Role), roles
+end
+
+function RoleFarm.who(context, roles, roleName)
+	for name, role in roles do
+		if type(role) ~= "table" or not role.Role or role.Dead == true or role.Killed == true
+			or not tostringFn(role.Role):lower():find(roleName) then continue end
+		local player = context.players:FindFirstChild(name)
+		local character = player and player ~= context.player and player.Character
+		local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+		if humanoid and humanoid.Health > 0 then return player, character end
+	end
+	return nil, nil
+end
+
+function RoleFarm.lobby(context)
+	local lobby = context.workspace:FindFirstChild("RegularLobby") or context.workspace:FindFirstChild("Lobby")
+	if not lobby then return nil end
+	local spawns = lobby:FindFirstChild("Spawns")
+	local spawn = spawns and spawns:FindFirstChildWhichIsA("BasePart") or lobby:FindFirstChildWhichIsA("SpawnLocation", true)
+	return spawn and spawn.CFrame + vec3(0, 4, 0) or nil
+end
+
+function RoleFarm.toLobby(context, state)
+	local character = context.player.Character
+	local root = character and character:FindFirstChild("HumanoidRootPart")
+	local destination = RoleFarm.lobby(context)
+	if not root or not destination then return false end
+	if (root.Position - destination.Position).Magnitude < 300 then return true end
+	pcallFn(function()
+		root.AssemblyLinearVelocity, root.AssemblyAngularVelocity = V3_ZERO, V3_ZERO
+		root.CFrame = destination
+	end)
+	state.lastTp = clock()
+	return true
+end
+
+function RoleFarm.gun(context)
+	local character = context.player.Character
+	local gun = character and character:FindFirstChild("Gun")
+	if gun then return gun, true end
+	local backpack = context.player:FindFirstChildOfClass("Backpack")
+	return backpack and backpack:FindFirstChild("Gun"), false
+
+end
+
+function RoleFarm.shoot(context, state, roles)
+	local _, target = RoleFarm.who(context, roles, "murder")
+	if not target then return false end
+	local gun, equipped = RoleFarm.gun(context)
+	if not gun then return false end
+	if not equipped then
+		local character = context.player.Character
+		local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+		if humanoid then pcallFn(function() humanoid:EquipTool(gun) end) end
+		return true
+	end
+	state.target = target.Name
+	local globals = globals
+	local aim = rawgetFn(globals, "__skidafAimX")
+	if type(aim) == "table" and aim.alive and type(aim.fireFor) == "function" then
+		pcallFn(aim.fireFor, target, false, false)
+		return true
+	end
+	if type(globals.__skidafShotMurder) == "function" then pcallFn(globals.__skidafShotMurder) end
+	return true
+end
+
+function RoleFarm.stabAll(context, roles)
+	local environment, character = context.environment, context.player.Character
+	local knife = character and character:FindFirstChild("Knife")
+	if not knife then
+		local backpack = context.player:FindFirstChildOfClass("Backpack")
+		local stored = backpack and backpack:FindFirstChild("Knife")
+		local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+		if stored and stored:IsA("Tool") and humanoid then pcallFn(function() humanoid:EquipTool(stored) end) end
+		knife = character and character:FindFirstChild("Knife")
+	end
+	if not knife or not environment.firetouchinterest then return 0 end
+	local handle = knife:FindFirstChild("Handle") or knife:FindFirstChildWhichIsA("BasePart")
+	if not handle then return 0 end
+	local count = 0
+	for _, player in context.players:GetPlayers() do
+		local role = player ~= context.player and roles[player.Name]
+		if type(role) ~= "table" or role.Dead == true or role.Killed == true then continue end
+		local target = player.Character
+		local humanoid = target and target:FindFirstChildOfClass("Humanoid")
+		if not humanoid or humanoid.Health <= 0 then continue end
+		count += 1
+		for _, name in {"HumanoidRootPart", "UpperTorso", "Torso", "LowerTorso", "Head"} do
+			local part = target:FindFirstChild(name)
+			if not part then continue end
+			pcallFn(function()
+				environment.firetouchinterest(handle, part, 0)
+				environment.firetouchinterest(handle, part, 1)
+				environment.firetouchinterest(part, handle, 0)
+				environment.firetouchinterest(part, handle, 1)
+			end)
+		end
+	end
+	if count > 0 then pcallFn(function() knife:Activate() end) end
+	return count
+end
+
+function RoleFarm.touch(context, drop)
+	local character, environment = context.player.Character, context.environment
+	if not character or not drop or not environment.firetouchinterest then return end
+	for _, part in character:GetChildren() do
+		if not part:IsA("BasePart") then continue end
+		pcallFn(function() environment.firetouchinterest(part, drop, 0); environment.firetouchinterest(part, drop, 1) end)
+	end
+end
+
+function RoleFarm.grab(context, state)
+	local drop = context.drops.findDrop()
+	if not drop then return false end
+	local function alive()
+		local character = context.player.Character
+		local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+		return humanoid and humanoid.Health > 0
+	end
+	local started = clock()
+	while clock() - started < 0.6 and drop.Parent and not RoleFarm.gun(context) and alive() do
+		RoleFarm.touch(context, drop)
+		context.runService.Heartbeat:Wait()
+	end
+	if RoleFarm.gun(context) then return true end
+	if not drop.Parent then return false end
+	local character = context.player.Character
+	local root = character and character:FindFirstChild("HumanoidRootPart")
+	if not root then return false end
+	started = clock()
+	while clock() - started < 1.2 and drop.Parent and not RoleFarm.gun(context) and alive() do
+		pcallFn(function()
+			root.AssemblyLinearVelocity = V3_ZERO
+			root.CFrame = context.environment.CFrame.new(drop.Position + vec3(0, 2.5, 0))
+		end)
+		RoleFarm.touch(context, drop)
+		context.runService.Heartbeat:Wait()
+	end
+	local picked = RoleFarm.gun(context) ~= nil
+	RoleFarm.toLobby(context, state)
+	return picked
+end
+
+function RoleFarm.count(context, state, roles)
+	for name, role in roles do
+		if name == context.player.Name or type(role) ~= "table" then continue end
+		if role.Dead ~= true and role.Killed ~= true then state.seen[name] = true; continue end
+		if not state.seen[name] then continue end
+		state.seen[name] = nil
+		if state.state == "Killing" or state.state == "Shooting" and state.target == name then state.kills += 1 end
+	end
+end
+
+function RoleFarm.expInnocent(context, state, roles)
+	if RoleFarm.gun(context) then
+		RoleFarm.toLobby(context, state)
+		state.state = "Shooting"
+		RoleFarm.shoot(context, state, roles)
+		return
+	end
+	local _, sheriff = RoleFarm.who(context, roles, "sheriff")
+	if not sheriff then _, sheriff = RoleFarm.who(context, roles, "hero") end
+	local now = clock()
+	if sheriff and now >= state.flingWait and (state.flung[sheriff] or 0) < 4 then
+		state.flung[sheriff] = (state.flung[sheriff] or 0) + 1
+		state.state = "Flinging"
+		local fling = rawgetFn(globals, "__skidafFlingDown")
+		local ok, result = false, nil
+		if type(fling) == "function" then ok, result = pcallFn(fling, sheriff, 0.8, {home = RoleFarm.lobby(context)}) end
+		state.flingWait = clock() + (ok and result == true and 2.5 or 0.5)
+		RoleFarm.toLobby(context, state)
+		return
+	end
+	if context.drops.findDrop() then state.state = "Picking Gun"; RoleFarm.grab(context, state); return end
+	RoleFarm.toLobby(context, state)
+	state.state = "Surviving"
+end
+
+function RoleFarm.step(context, state)
+	local enabled = state.on
+	if not (enabled.inno or enabled.sheriff or enabled.murder or enabled.exp) then
+		state.state, state.role = "Off", nil
+		RoleFarm.hold(context, state, false)
+		return
+	end
+	local role, roles = RoleFarm.mine(context)
+	state.role = role
+	local character = context.player.Character
+	local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+	if not role or not humanoid or humanoid.Health <= 0 then
+		state.state = "Waiting"
+		RoleFarm.hold(context, state, false)
+		if not role then clear(state.seen) end
+		return
+	end
+	RoleFarm.count(context, state, roles)
+	local name = role:lower()
+	if name:find("murder") and (enabled.murder or enabled.exp) then
+		RoleFarm.hold(context, state, true)
+		state.state = "Killing"
+		RoleFarm.stabAll(context, roles)
+		return
+	end
+	if name == "sheriff" and (enabled.sheriff or enabled.exp) or name == "hero" and enabled.exp then
+		RoleFarm.hold(context, state, true)
+		RoleFarm.toLobby(context, state)
+		state.state = "Shooting"
+		RoleFarm.shoot(context, state, roles)
+		return
+	end
+	if name == "hero" and enabled.inno then
+		RoleFarm.hold(context, state, true)
+		RoleFarm.toLobby(context, state)
+		state.state = "Surviving"
+		return
+	end
+	if name ~= "hero" and not name:find("murder") and name ~= "sheriff" and enabled.exp then
+		RoleFarm.hold(context, state, true)
+		RoleFarm.expInnocent(context, state, roles)
+		return
+	end
+	if name ~= "hero" and not name:find("murder") and name ~= "sheriff" and enabled.inno then
+		RoleFarm.hold(context, state, true)
+		RoleFarm.toLobby(context, state)
+		state.state = "Surviving"
+		return
+	end
+	RoleFarm.hold(context, state, false)
+	state.state = "Waiting"
+end
+
+function RoleFarm.install(context)
+	local environment, globals = context.environment, globals
+	local state = {on = {inno = false, sheriff = false, murder = false, exp = false}, state = "Off", role = nil,
+		log = {}, drops = {}, holding = false, acted = false, wins = 0, kills = 0, seen = {},
+		flung = setmetatable({}, {__mode = "k"}), flingWait = 0, lastTp = 0, conns = {}}
+	state.say = function(message)
+		insert(state.log, string.format("%s %s", environment.os.date("%H:%M:%S"), tostringFn(message)))
+		if #state.log > 40 then remove(state.log, 1) end
+	end
+	state.mine = function() return RoleFarm.mine(context) end
+	state.hold = function(value) RoleFarm.hold(context, state, value) end
+	state.step = function() return RoleFarm.step(context, state) end
+	state.toLobby = function() return RoleFarm.toLobby(context, state) end
+	state.gun = function() return RoleFarm.gun(context) end
+	state.shoot = function(roles) return RoleFarm.shoot(context, state, roles) end
+	state.stabAll = function(roles) return RoleFarm.stabAll(context, roles) end
+	globals.__skidafRoleFarm = state
+	taskSpawn(function()
+		while context.isAlive() do
+			taskWait(0.1)
+			local ok, message = pcallFn(RoleFarm.step, context, state)
+			if not ok then pcallFn(state.say, "ERR " .. tostringFn(message)); taskWait(1) end
+		end
+		RoleFarm.hold(context, state, false)
+	end)
+	taskSpawn(function()
+		local remotes = context.storage:WaitForChild("Remotes", 30)
+		local gameplay = remotes and remotes:WaitForChild("Gameplay", 30)
+		local victory = gameplay and gameplay:WaitForChild("VictoryScreen", 30)
+		if not victory or not context.isAlive() then return end
+		insert(state.conns, context.connect(victory.OnClientEvent, function(_, mode, winner)
+			local sounds = rawgetFn(globals, "__skidafGameSounds")
+			local winners = type(sounds) == "table" and sounds.WIN and sounds.WIN[tostringFn(mode)]
+			if state.acted and winners and winners[tostringFn(winner)] == true then state.wins += 1 end
+			pcallFn(state.say, "END " .. tostringFn(mode) .. " " .. tostringFn(winner))
+			state.acted = false
+		end))
+	end)
+	local function stop()
+		state.on.inno, state.on.sheriff, state.on.murder, state.on.exp = false, false, false, false
+		RoleFarm.hold(context, state, false)
+		for _, connection in state.conns do pcallFn(function() connection:Disconnect() end) end
+		globals.__skidafRoleFarmUI = nil
+	end
+	return state, stop
+end
+
+function RoleFarm.controls(context, state)
+	local environment = context.environment
+	local rows = stats(roleTab, "Stats", {"Role", "Status", "Wins", "Kills", "Level", "Prestige"})
+	local owner = section(roleTab, "Role Farm")
+	for _, option in {{"Innocent Win Farm", "Inno", "inno"}, {"Sheriff Win Farm", "Sheriff", "sheriff"},
+		{"Murderer Kill Farm", "Murder", "murder"}, {"EXP Farm", "Exp", "exp"}} do
+		toggle(owner, option[2], option[1], nil, false, function(value) state.on[option[3]] = not not value end)
+	end
+	owner:AddDivider()
+	local prestige = {on = false, last = 0, done = 0}
+	state.prestige = prestige
+	toggle(owner, "AutoPrestige", "Auto Prestige", nil, false, function(value) prestige.on = not not value end)
+	local numerals = {[0] = "0", "I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X"}
+	local function level()
+		if prestige.pd == nil then
+			prestige.pd = false
+			pcallFn(function()
+				local modules = context.storage:WaitForChild("Modules", 5)
+				prestige.lm = environment.require(modules:WaitForChild("LevelModule", 5))
+				prestige.pd = environment.require(modules:WaitForChild("ProfileData", 5))
+			end)
+		end
+		if not prestige.pd or not prestige.lm then return nil, nil end
+		local ok, value = pcallFn(prestige.lm.GetLevel, prestige.pd.NewXP)
+		return ok and tonumberFn(value) or nil, tonumberFn(prestige.pd.Prestige) or 0
+	end
+	taskSpawn(function()
+		while context.isAlive() do
+			taskWait(2)
+			pcallFn(function()
+				local current, rank = level()
+				if not current then return end
+				prestige.level, prestige.pres = current, rank
+				if not prestige.on or current < 100 or rank >= 10 or clock() - prestige.last <= 15 then return end
+				local remotes = context.storage:FindFirstChild("Remotes")
+				local inventory = remotes and remotes:FindFirstChild("Inventory")
+				local remote = inventory and inventory:FindFirstChild("Prestige")
+				if not remote or not remote:IsA("RemoteEvent") then return end
+				prestige.last = clock()
+				remote:FireServer()
+				prestige.done += 1
+			end)
+		end
+	end)
+	taskSpawn(function()
+		while context.isAlive() do
+			taskWait(0.4)
+			pcallFn(function()
+				setRow(rows.Role, state.role or "-")
+				setRow(rows.Status, state.state)
+				setRow(rows.Wins, state.wins)
+				setRow(rows.Kills, state.kills)
+				setRow(rows.Level, prestige.level or "-")
+				setRow(rows.Prestige, prestige.pres and (numerals[prestige.pres] or tostringFn(prestige.pres)) or "-")
+			end)
+		end
+	end)
+end
+
+local BoxFarm = {}
+local BOX_CURRENCIES = {"SnowKey2026", "HalloweenKey2026", "Key", "SnowTokens2026", "Candies2026", "Coins"}
+local BOX_LABELS = {SnowTokens2026 = "Snow Tokens", SnowKey2026 = "Minty Key", Candies2026 = "Candies",
+	HalloweenKey2026 = "Halloween Key", Coins = "Coins", Key = "Key", Gems = "Gems"}
+
+function BoxFarm.activeEvent(context, state)
+	if state.eventChecked then return state.eventInfo end
+	state.eventChecked = true
+	pcallFn(function()
+		local shared = context.storage:FindFirstChild("SharedServices")
+		local svc = shared and shared:FindFirstChild("EventInfoService")
+		local ev = svc and context.environment.require(svc):GetMainEvent()
+		if type(ev) == "table" and ev.Status == "Started" and type(ev.EventStartInfo) == "table" then
+			state.eventInfo = ev
+		end
+	end)
+	return state.eventInfo
+end
+
+function BoxFarm.currencyOrder(context, state)
+	local list, seen = {}, {}
+	local function push(code)
+		if type(code) == "string" and code ~= "" and not seen[code] then
+			seen[code] = true
+			insert(list, code)
+		end
+	end
+	local ev = BoxFarm.activeEvent(context, state)
+	if ev and ev.EventStartInfo then
+		push(ev.EventStartInfo.KeyName)
+		push(ev.EventStartInfo.CurrencyName)
+	end
+	for _, code in BOX_CURRENCIES do push(code) end
+	return list
+end
+
+function BoxFarm.labelFor(context, state, code)
+	if BOX_LABELS[code] then return BOX_LABELS[code] end
+	local database = BoxFarm.data(context, state)
+	local mat = database and database.Materials and database.Materials[code]
+	if type(mat) == "table" and (mat.ItemName or mat.Name) then return tostringFn(mat.ItemName or mat.Name) end
+	return tostringFn(code)
+end
+
+function BoxFarm.defaultBoxId(context, state)
+	local boxes = BoxFarm.catalog(context, state)
+	local ev = BoxFarm.activeEvent(context, state)
+	local evBox = ev and ev.Title and (ev.Title .. "Box") or "Christmas2026Box"
+	for _, box in boxes do if box.id == evBox then return box.id end end
+	if boxes[1] then return boxes[1].id end
+	return evBox
+end
+
+function BoxFarm.data(context, state)
+	if not state.database then
+		pcallFn(function()
+			local database = context.storage:FindFirstChild("Database")
+			state.database = context.environment.require(database:FindFirstChild("Sync"))
+		end)
+	end
+	if not state.profile then
+		pcallFn(function()
+			local modules = context.storage:FindFirstChild("Modules")
+			state.profile = context.environment.require(modules:FindFirstChild("ProfileData"))
+		end)
+	end
+	return state.database, state.profile
+end
+
+function BoxFarm.catalog(context, state)
+	local database = BoxFarm.data(context, state)
+	local boxes = {}
+	if not database then return boxes end
+	for id, item in database.NewShop or {} do
+		if type(item) ~= "table" or item.Type ~= "MysteryBox" or type(item.Price) ~= "table" or item.Price.Robux ~= nil or next(item.Price) == nil then continue end
+		local description = database.MysteryBox and database.MysteryBox[id]
+		insert(boxes, {id = id, name = tostringFn(description and (description.ItemName or description.Name) or id),
+			price = item.Price, order = tonumberFn(item.LayoutOrder) or 999})
+	end
+	if #boxes == 0 then
+		for id, item in database.Shop and database.Shop.Weapons or {} do
+			local description = database.MysteryBox and database.MysteryBox[id]
+			if not description or type(item) ~= "table" or type(item.Price) ~= "table" or item.Price.Robux ~= nil then continue end
+			insert(boxes, {id = id, name = tostringFn(description.ItemName or description.Name or id), price = item.Price, order = 999})
+		end
+	end
+	table.sort(boxes, function(first, second)
+		if first.order ~= second.order then return first.order < second.order end
+		return first.name < second.name
+	end)
+	return boxes
+end
+
+function BoxFarm.balance(context, state, currency)
+	local _, profile = BoxFarm.data(context, state)
+	if not profile then return 0 end
+	local value
+	pcallFn(function() value = profile[currency] end)
+	if type(value) ~= "number" then pcallFn(function() value = profile.Materials.Owned[currency] end) end
+	if type(value) ~= "number" then pcallFn(function() value = profile.Weapons.Owned[currency] end) end
+	return tonumberFn(value) or 0
+end
+
+function BoxFarm.currency(context, state, box)
+	if not box then return nil end
+	local selected = context.configuration.boxes.cur
+	if selected ~= "Auto" then
+		local price = box.price[selected]
+		if price and BoxFarm.balance(context, state, selected) >= price then return selected, price end
+		return nil, price, selected
+	end
+	local first, bestNonZero
+	for _, currency in BoxFarm.currencyOrder(context, state) do
+		local price = box.price[currency]
+		if not price then continue end
+		first = first or currency
+		local bal = BoxFarm.balance(context, state, currency)
+		if bal > 0 and not bestNonZero then bestNonZero = currency end
+		if bal >= price then return currency, price end
+	end
+	for currency, price in box.price do
+		if currency == "Robux" or type(price) ~= "number" then continue end
+		first = first or currency
+		local bal = BoxFarm.balance(context, state, currency)
+		if bal > 0 and not bestNonZero then bestNonZero = currency end
+		if bal >= price then return currency, price end
+	end
+	return nil, nil, bestNonZero or first
+end
+
+function BoxFarm.find(context, state, id)
+	for _, box in BoxFarm.catalog(context, state) do if box.id == id then return box end end
+	return nil
+end
+
+function BoxFarm.open(context, state)
+	local settings = context.configuration.boxes
+	local box = BoxFarm.find(context, state, settings.id)
+	if not box then state.state = "Off"; return false end
+	local currency = BoxFarm.currency(context, state, box)
+	if not currency then state.state = "Not enough"; return false end
+	state.state = "Opening"
+	local remotes = context.storage:FindFirstChild("Remotes")
+	local shop = remotes and remotes:FindFirstChild("Shop")
+	local open = shop and shop:FindFirstChild("OpenCrate")
+	if not open then state.state = "Off"; return false end
+	local ok, reward = pcallFn(function() return open:InvokeServer(box.id, "MysteryBox", currency) end)
+	if not ok or not reward then state.state = "Not enough"; return false end
+	state.opened, state.last = state.opened + 1, reward
+	local database = BoxFarm.data(context, state)
+	local weapon = database and database.Weapons and database.Weapons[reward]
+	state.lastName, state.lastRarity = tostringFn(weapon and (weapon.ItemName or weapon.Name) or reward), weapon and weapon.Rarity or nil
+	if settings.anim then
+		pcallFn(function()
+			local controller = shop:FindFirstChild("BoxController")
+			if controller then
+				controller:Fire({{MysteryBoxId = box.id, RewardedItemId = reward}})
+				return
+			end
+			local clientServices = context.storage:FindFirstChild("ClientServices")
+			local svc = clientServices and clientServices:FindFirstChild("MysteryBoxService")
+			if svc then context.environment.require(svc):PlayOpeningAnimation({{MysteryBoxId = box.id, RewardedItemId = reward}}) end
+		end)
+	end
+	local rare = {Legendary = true, Godly = true, Ancient = true, Unique = true, Vintage = true, Chroma = true}
+	if state.lastRarity and rare[tostringFn(state.lastRarity)] then
+		pcallFn(function()
+			notify(tostringFn(state.lastRarity) .. ": " .. state.lastName, "success")
+		end)
+	end
+	return true
+end
+
+function BoxFarm.install(context)
+	local settings, environment = context.configuration, context.environment
+	settings.boxes = type(settings.boxes) == "table" and settings.boxes or {}
+	local state = {on = false, opened = 0, state = "Off", busy = false}
+	local defaultBox = BoxFarm.defaultBoxId(context, state)
+	if type(settings.boxes.id) ~= "string" or not BoxFarm.find(context, state, settings.boxes.id) then
+		settings.boxes.id = defaultBox
+	end
+	local ev = BoxFarm.activeEvent(context, state)
+	if type(settings.boxes.cur) ~= "string"
+		or (ev and ev.Title == "Christmas2026" and (settings.boxes.cur == "Candies2026" or settings.boxes.cur == "HalloweenKey2026")) then
+		settings.boxes.cur = "Auto"
+	end
+	if tonumberFn(settings.boxes.delay) == nil then settings.boxes.delay = 1 end
+	state.openOnce = function() return BoxFarm.open(context, state) end
+	state.catalog = function() return BoxFarm.catalog(context, state) end
+	state.currencyFor = function(boxId)
+		local b = BoxFarm.find(context, state, boxId or settings.boxes.id)
+		return BoxFarm.currency(context, state, b)
+	end
+	globals.__skidafBoxes = state
+	taskSpawn(function()
+		while context.isAlive() do
+			if state.on and not state.busy then
+				state.busy = true
+				local ok, opened = pcallFn(BoxFarm.open, context, state)
+				state.busy = false
+				taskWait(ok and opened and clamp(tonumberFn(settings.boxes.delay) or 1, 0.5, 10) or 2.5)
+				continue
+			end
+			if not state.on and not state.busy then state.state = "Off" end
+			taskWait(0.3)
+		end
+	end)
+	return state, function() state.on = false; globals.__skidafBoxUI = nil end
+end
+
+function BoxFarm.controls(context, state)
+	local settings, environment = context.configuration.boxes, context.environment
+	local rows = stats(boxTab, "Stats", {"Opened", "Status", "Balance", "Last Drop"})
+	local owner = section(boxTab, "Boxes")
+	local options, seenNames = {}, {}
+	for _, box in BoxFarm.catalog(context, state) do
+		local label = box.name
+		if seenNames[label] then label = label .. " (" .. box.id .. ")" end
+		seenNames[label] = true
+		options[#options + 1] = {code = box.id, label = label}
+	end
+	if #options == 0 then options[1] = {code = "Christmas2026Box", label = "Christmas Box '26"} end
+	dropdown(owner, "Box", "Box", options, settings.id, function(value)
+		if type(value) == "string" then store(settings, "id", value) end
+	end)
+	local payOptions, seenPay = {{code = "Auto", label = "Auto"}}, {Auto = true}
+	local function addPay(code)
+		if type(code) ~= "string" or code == "" or seenPay[code] then return end
+		seenPay[code] = true
+		payOptions[#payOptions + 1] = {code = code, label = BoxFarm.labelFor(context, state, code)}
+	end
+	local ev = BoxFarm.activeEvent(context, state)
+	if ev and ev.EventStartInfo then
+		addPay(ev.EventStartInfo.CurrencyName)
+		addPay(ev.EventStartInfo.KeyName)
+	end
+	for _, code in {"SnowTokens2026", "SnowKey2026", "Coins", "Key", "Gems"} do addPay(code) end
+	dropdown(owner, "PayWith", "Pay With", payOptions, settings.cur, function(value)
+		if type(value) == "string" then store(settings, "cur", value) end
+	end)
+	owner:AddDivider()
+	slider(owner, "OpenDelay", "Open Delay", 0.5, 5, clamp(tonumberFn(settings.delay) or 1, 0.5, 5), 1, " s", function(value)
+		store(settings, "delay", value)
+	end)
+	toggle(owner, "BoxAnim", "Show Animation", nil, settings.anim == true, function(value)
+		store(settings, "anim", not not value)
+	end)
+	toggle(owner, "AutoOpen", "Auto Open", nil, false, function(value) state.on = not not value end)
+	button(owner, "Open Once", nil, function()
+		if state.busy then return end
+		taskSpawn(function()
+			state.busy = true
+			pcallFn(BoxFarm.open, context, state)
+			state.busy = false
+		end)
+	end)
+	taskSpawn(function()
+		while context.isAlive() do
+			taskWait(0.5)
+			pcallFn(function()
+				local box = BoxFarm.find(context, state, settings.id)
+				local currency, _, fallback = BoxFarm.currency(context, state, box)
+				currency = currency or fallback
+				local balance = currency and tostringFn(floor(BoxFarm.balance(context, state, currency))) .. " "
+					.. BoxFarm.labelFor(context, state, currency) or "-"
+				setRow(rows.Opened, state.opened)
+				setRow(rows.Status, state.state)
+				setRow(rows.Balance, balance)
+				setRow(rows["Last Drop"], state.lastName)
+			end)
+		end
+	end)
+end
+
+local EventFarm = {}
+
+function EventFarm.counted(category)
+	return category == "Weapons" or category == "Pets" or category == "Materials"
+end
+
+function EventFarm.owned(owned, category, id)
+	if EventFarm.counted(category) then return tonumberFn(owned[id]) or 0 end
+	return find(owned, id) and 1 or 0
+end
+
+function EventFarm.collectCatalog(event, sync)
+	local info = event and event.EventStartInfo or {}
+	local found, result = {}, {}
+	local function add(category, id, data)
+		if category == "Item" then category = "Weapons" end
+		if category ~= "Weapons" and category ~= "Effects" and category ~= "Toys" and category ~= "Pets" then return end
+		if type(id) ~= "string" then return end
+		data = data or (sync[category] or {})[id]
+		if type(data) ~= "table" or found[category .. ":" .. id] then return end
+		found[category .. ":" .. id] = true
+		insert(result, {id = id, category = category, name = data.ItemName or data.Name or id, info = data})
+	end
+	for category, items in pairs(info.Items or {}) do
+		for id, data in pairs(items) do add(category, id, data) end
+	end
+	local seen = {}
+	local function walk(value, depth)
+		if type(value) ~= "table" or depth > 12 or seen[value] then return end
+		seen[value] = true
+		if value.ItemType and value.ItemID then add(value.ItemType, value.ItemID) end
+		if value.RewardType and value.RewardID then add(value.RewardType, value.RewardID) end
+		for _, child in pairs(value) do if type(child) == "table" then walk(child, depth + 1) end end
+	end
+	walk(info, 0)
+	if info.Gifting and type(info.Gifting.RewardID) == "string" then add("Weapons", info.Gifting.RewardID) end
+	for _, category in {"Weapons", "Effects", "Toys", "Pets"} do
+		for id, data in pairs(sync[category] or {}) do
+			if type(data) == "table" and event and event.Name and event.Year and data.Event == event.Name and tostringFn(data.Year) == tostringFn(event.Year) then
+				add(category, id, data)
+			end
+		end
+	end
+	table.sort(result, function(a, b) return a.id < b.id end)
+	return result
+end
+
+function EventFarm.install(context)
+	local environment, storage = context.environment, context.storage
+	local state = {esp = false, records = {}, highlights = {}, pendingWrites = {}, catalog = {}, event = nil}
+
+	pcallFn(function()
+		local shared = storage:FindFirstChild("SharedServices")
+		local evSvc = shared and shared:FindFirstChild("EventInfoService")
+		if evSvc then state.event = environment.require(evSvc):GetMainEvent() end
+		local db = storage:FindFirstChild("Database")
+		if db and db:FindFirstChild("Sync") then state.sync = environment.require(db.Sync) end
+		local mods = storage:FindFirstChild("Modules")
+		if mods and mods:FindFirstChild("ProfileData") then state.profile = environment.require(mods.ProfileData) end
+		local cs = storage:FindFirstChild("ClientServices")
+		if cs and cs:FindFirstChild("ItemPopupService") then state.popup = environment.require(cs.ItemPopupService) end
+		if cs and cs:FindFirstChild("MysteryBoxService") then state.boxSvc = environment.require(cs.MysteryBoxService) end
+		local remotes = storage:FindFirstChild("Remotes")
+		local inv = remotes and remotes:FindFirstChild("Inventory")
+		state.change = inv and inv:FindFirstChild("ChangeInventoryItem")
+		state.invChanged = inv and inv:FindFirstChild("InventoryDataChanged")
+		state.profileUpdate = inv and inv:FindFirstChild("ChangeProfileData")
+		state.updateClient = storage:FindFirstChild("UpdateDataClient")
+		if state.event and state.sync then state.catalog = EventFarm.collectCatalog(state.event, state.sync) end
+	end)
+
+	local function relinquish(category, id)
+		for key, rec in pairs(state.records) do
+			if (category == nil or rec.category == category) and (id == nil or rec.id == id) then state.records[key] = nil end
+		end
+	end
+
+	if state.change then
+		context.connect(state.change.OnClientEvent, function(category, id)
+			local key = tostringFn(category) .. ":" .. tostringFn(id)
+			local pending = state.pendingWrites[key] or 0
+			if pending > 0 then
+				state.pendingWrites[key] = pending > 1 and (pending - 1) or nil
+				return
+			end
+			relinquish(category, id)
+		end)
+	end
+	if state.profileUpdate then
+		context.connect(state.profileUpdate.OnClientEvent, function()
+			relinquish()
+		end)
+	end
+
+	local function writeInv(category, id, amount)
+		if not state.change or type(environment.firesignal) ~= "function" then return false, "signals unavailable" end
+		local key = tostringFn(category) .. ":" .. tostringFn(id)
+		state.pendingWrites[key] = (state.pendingWrites[key] or 0) + 1
+		local ok, err = pcallFn(environment.firesignal, state.change.OnClientEvent, category, id, amount)
+		if not ok then
+			local left = (state.pendingWrites[key] or 1) - 1
+			state.pendingWrites[key] = left > 0 and left or nil
+		else
+			taskDelay(1, function()
+				local left = (state.pendingWrites[key] or 0) - 1
+				state.pendingWrites[key] = left > 0 and left or nil
+			end)
+		end
+		return ok, err
+	end
+
+	state.addVisual = function(category, id, amount, showPopup)
+		amount = clamp(floor(tonumberFn(amount) or 1), 1, 1000000)
+		local db = state.sync and state.sync[category]
+		if not (db and db[id]) then return false, "item unavailable: " .. tostringFn(id) end
+		local own = state.profile and state.profile[category] and state.profile[category].Owned
+		if type(own) ~= "table" then return false, "inventory unavailable" end
+		local key = category .. ":" .. id
+		local counted = EventFarm.counted(category)
+		local previous
+		if counted then previous = own[id] else previous = EventFarm.owned(own, category, id) end
+		if not counted and previous > 0 then return true end
+		local rec = state.records[key]
+		if not rec or previous ~= rec.applied then
+			rec = {category = category, id = id, original = previous}
+			state.records[key] = rec
+		end
+		local total = counted and math.min((tonumberFn(previous) or 0) + amount, 1000000) or 1
+		rec.added = not counted and previous == 0
+		rec.emoteAdded = category == "Toys" and state.profile.Emotes and not find(state.profile.Emotes.Owned, id)
+		local ok, err = writeInv(category, id, total)
+		if not ok then return false, err end
+		if EventFarm.owned(own, category, id) ~= total then return false, "not applied" end
+		rec.applied = total
+		if showPopup and state.popup then pcallFn(function() state.popup:AddNewItem(id, category, amount) end) end
+		return true
+	end
+
+	state.restoreVisuals = function()
+		for _, rec in pairs(state.records) do
+			local own = state.profile and state.profile[rec.category] and state.profile[rec.category].Owned
+			if own and EventFarm.counted(rec.category) and own[rec.id] == rec.applied then
+				writeInv(rec.category, rec.id, rec.original)
+			elseif own and not EventFarm.counted(rec.category) and rec.added then
+				local idx = find(own, rec.id)
+				if idx then remove(own, idx) end
+				if rec.emoteAdded and state.profile.Emotes and state.profile.Emotes.Owned then
+					local eidx = find(state.profile.Emotes.Owned, rec.id)
+					if eidx then remove(state.profile.Emotes.Owned, eidx) end
+				end
+				if state.invChanged then pcallFn(function() state.invChanged:Fire(rec.category, rec.id, nil) end) end
+				if state.updateClient then pcallFn(function() state.updateClient:Fire(false, state.profile) end) end
+			end
+		end
+		clear(state.records)
+	end
+
+	local function clearHighlights()
+		for coin, h in pairs(state.highlights) do
+			if h and h.Parent then pcallFn(function() h:Destroy() end) end
+			state.highlights[coin] = nil
+		end
+	end
+
+	state.setEsp = function(value)
+		state.esp = not not value
+		if not state.esp then clearHighlights() end
+	end
+
+	context.connect(context.collection:GetInstanceRemovedSignal("CoinVisual"), function(coin)
+		local h = state.highlights[coin]
+		if h then pcallFn(function() h:Destroy() end); state.highlights[coin] = nil end
+	end)
+
+	taskSpawn(function()
+		while context.isAlive() do
+			taskWait(0.8)
+			if not state.esp then continue end
+			pcallFn(function()
+				for _, coin in ipairs(context.collection:GetTagged("CoinVisual")) do
+					local active = coin:IsA("BasePart") and coin.Parent and not coin:GetAttribute("Collected")
+						and not coin:GetAttribute("Delete") and not coin:GetAttribute("RoundEnd")
+						and coin:GetAttribute("CoinID") == "SnowToken"
+					if active then
+						if not state.highlights[coin] then
+							local h = instNew("Highlight")
+							h.Name = "skidafSnowTokenESP"
+							h.Adornee = coin
+							h.FillColor = environment.Color3.fromRGB(80, 198, 255)
+							h.FillTransparency = 0.42
+							h.OutlineColor = environment.Color3.fromRGB(235, 250, 255)
+							h.Parent = coin
+							state.highlights[coin] = h
+						end
+					elseif state.highlights[coin] then
+						pcallFn(function() state.highlights[coin]:Destroy() end)
+						state.highlights[coin] = nil
+					end
+				end
+			end)
+		end
+	end)
+
+	globals.__skidafEvent = state
+	return state, function()
+		state.esp = false
+		clearHighlights()
+		pcallFn(state.restoreVisuals)
+		globals.__skidafEvent = nil
+	end
+end
+
+function EventFarm.controls(context, state)
+	local environment = context.environment
+	local main = section(eventTab, "Christmas 2026")
+	local rows = stats(eventTab, "Event Stats", {"Snow Tokens", "Minty Key", "Pass Tier", "Gifts Given"})
+	local function openNative(name)
+		pcallFn(function()
+			local mods = context.storage:FindFirstChild("Modules")
+			local ws = mods and mods:FindFirstChild("WindowService")
+			if ws then environment.require(ws):ToggleFrame(name) end
+		end)
+	end
+	toggle(main, "HighlightTokens", "Highlight Snow Tokens", nil, false, state.setEsp)
+	main:AddDivider()
+	button(main, "Open Christmas Event", nil, function() openNative("CurrentEvent") end)
+	button(main, "Open Inventory", nil, function() openNative("Inventory") end)
+	local visuals = section(eventTab, "Christmas Visuals")
+	button(visuals, "Spawn All Christmas 2026 Items", nil, function()
+		taskSpawn(function()
+			local count = 0
+			for _, item in ipairs(state.catalog) do
+				if not context.isAlive() then break end
+				if state.addVisual(item.category, item.id, 1, false) then count += 1 end
+				taskWait()
+			end
+			notify("Spawned " .. tostringFn(count) .. " Christmas 2026 items (local)", "success")
+		end)
+	end)
+	button(visuals, "Spawn Sugar Bundle", nil, function()
+		for _, entry in {{"Weapons", "Frosting"}, {"Weapons", "Icing"}, {"Effects", "Heartfelt26"}} do
+			state.addVisual(entry[1], entry[2], 1, true)
+		end
+		notify("Sugar Bundle spawned (local)", "success")
+	end)
+	button(visuals, "Spawn Peppermint Craft Set", nil, function()
+		for _, id in {"Lollipop", "Gingerspray", "MintHammer", "MintHammerChroma"} do
+			state.addVisual("Weapons", id, 1, true)
+		end
+		notify("Peppermint Craft Set spawned (local)", "success")
+	end)
+	button(visuals, "Spawn Leaderboard Trophies (8)", nil, function()
+		local count = 0
+		for _, item in ipairs(state.catalog) do
+			if item.info and item.info.Rarity == "Unique" and state.addVisual(item.category, item.id, 1, false) then count += 1 end
+		end
+		notify("Spawned " .. tostringFn(count) .. " trophies (local)", "success")
+	end)
+	button(visuals, "Spawn Cookiegun + Chroma", nil, function()
+		state.addVisual("Weapons", "CookieGun", 1, true)
+		state.addVisual("Weapons", "CookieGunChroma", 1, true)
+		notify("Cookiegun set spawned (local)", "success")
+	end)
+	button(visuals, "Preview Christmas Box '26 (Lollipop)", nil, function()
+		if not state.boxSvc then return end
+		taskSpawn(function()
+			local ok = pcallFn(function()
+				state.boxSvc:PlayOpeningAnimation({{MysteryBoxId = "Christmas2026Box", RewardedItemId = "Lollipop"}})
+			end)
+			if ok and context.isAlive() then state.addVisual("Weapons", "Lollipop", 1, true) end
+		end)
+	end)
+	button(visuals, "Restore Local Event Items", nil, function()
+		state.restoreVisuals()
+		notify("Local Christmas items restored", "info")
+	end)
+	visuals:AddDivider()
+	taskSpawn(function()
+		while context.isAlive() do
+			taskWait(0.8)
+			pcallFn(function()
+				local ev = state.event
+				local info = ev and ev.EventStartInfo or {}
+				local curId = info.CurrencyName or "SnowTokens2026"
+				local keyId = info.KeyName or "SnowKey2026"
+				local owned = state.profile and state.profile.Materials and state.profile.Materials.Owned or {}
+				local evProf = state.profile and ev and state.profile[ev.Title] or {}
+				local totalTiers = info.BattlePass and info.BattlePass.TotalTiers or 30
+				local reqGifts = info.Gifting and info.Gifting.RewardRequiredAmount or 100
+				setRow(rows["Snow Tokens"], floor(tonumberFn(owned[curId]) or 0))
+				setRow(rows["Minty Key"], floor(tonumberFn(owned[keyId]) or 0))
+				setRow(rows["Pass Tier"], tostringFn(evProf.CurrentTier or 1) .. "/" .. tostringFn(totalTiers))
+				setRow(rows["Gifts Given"], tostringFn(evProf.GiftsGiven or 0) .. "/" .. tostringFn(reqGifts))
+			end)
+		end
+	end)
+end
+
+function FarmRuntime.controls(context, api)
+	local settings, environment = context.configuration.farm, context.environment
+	local rows = stats(coinTab, "Stats", {"Session", "Coins / day", "Bag", "Snow Tokens", "Total", "Status"})
+	local main = section(coinTab, "Auto Farm")
+	toggle(main, "Enabled", "Auto Farm", "Collects coins automatically while active.", false, api.setEnabled)
+	main:AddDivider()
+	local owner = section(coinTab, "Auto Farm Configurations")
+	dropdown(owner, "Method", "Farm Method", {
+		{code = "Under Map", label = "Under Map"},
+		{code = "Teleport", label = "Teleport"},
+		{code = "Fast", label = "Fast"},
+	}, settings.method or "Under Map", function(value)
+		if value == "Under Map" or value == "Teleport" or value == "Fast" then store(settings, "method", value) end
+	end)
+	dropdown(owner, "CoinFilter", "Coin Filter", {
+		{code = "All", label = "All Coins"},
+		{code = "SnowToken", label = "Snow Tokens"},
+		{code = "Coin", label = "Regular Coins"},
+	}, api.getCoinFilter(), function(value) api.setCoinFilter(value) end)
+	owner:AddDivider()
+	for _, option in {{"Farm Speed", "Speed", "speed", 8, 22, 21},
+		{"Teleport Speed", "TpSpeed", "tpSpeed", 10, 26, 25},
+		{"Fast Speed", "FastSpeed", "fastSpeed", 8, 24, 24}} do
+		slider(owner, option[2], option[1], option[4], option[5],
+			clamp(tonumberFn(settings[option[3]]) or option[6], option[4], option[5]), 0, "",
+			function(value) store(settings, option[3], value) end)
+	end
+	owner:AddDivider()
+	toggle(owner, "Rejoin", "Auto Rejoin on Kick", nil, settings.rejoin == true, function(value)
+		store(settings, "rejoin", not not value)
+	end)
+	for _, option in {{"Pick Up Gun", "PickGun", "pickGun"},
+		{"Shoot Murderer on full bag", "ShootFull", "shootOnFull"},
+		{"Auto-Respawn on full bag", "Respawn", "respawnOnFull"},
+		{"Avoid Murderer", "Avoid", "avoidMurder"},
+		{"Kill all on full bag (murder role)", "KillAura", "killAura"}} do
+		toggle(owner, option[2], option[1], nil, api["get" .. option[2]]() == true, api["set" .. option[2]])
+	end
+	owner:AddDivider()
+	toggle(owner, "skidafShootDone", "Auto Shoot Murder when Done (Sheriff)", nil,
+		api.getskidafShootDone() == true, api.setskidafShootDone)
+	toggle(owner, "FlingDone", "Auto Fling Murderer when Done", nil,
+		api.getFlingDone() == true, api.setFlingDone)
+	toggle(owner, "Piercer", "Piercer Bullet when Blocked", "Silent aim bullet spawns past walls at the murderer.",
+		api.getPiercer() == true, api.setPiercer)
+	owner:AddDivider()
+	toggle(owner, "Disable3D", "Disable 3D Rendering when Farming", nil,
+		api.getDisable3D() == true, api.setDisable3D)
+	toggle(owner, "CapFps", "Cap FPS when Farming", nil,
+		api.getCapFps() == true, api.setCapFps)
+	slider(owner, "FpsCap", "FPS Cap", 5, 120, api.getFpsCap(), 0, " fps", function(value) api.setFpsCap(value) end)
+	owner:AddDivider()
+	for _, option in {{"Zombies: shoot as Survivor", "ZShoot", "zShoot"},
+		{"Zombies: Kill All as Zombie", "ZKill", "zKill"},
+		{"Zombies: fling gun holders after reset", "ZFling", "zFling"}} do
+		toggle(owner, option[2], option[1], nil, settings[option[3]] == true, function(value)
+			store(settings, option[3], not not value)
+		end)
+	end
+	local function format(value)
+		value = floor(value)
+		if value >= 1000000 then return string.format("%.1fm", value / 1000000) end
+		if value >= 1000 then return string.format("%.1fk", value / 1000) end
+		return tostringFn(value)
+	end
+	taskSpawn(function()
+		local labels = {waiting = "Waiting", farming = "Farming", spectating = "Spectating", full = "Full bag"}
+		local profileRef, curId
+		pcallFn(function()
+			local modules = context.storage:FindFirstChild("Modules")
+			if modules and modules:FindFirstChild("ProfileData") then profileRef = environment.require(modules.ProfileData) end
+			local shared = context.storage:FindFirstChild("SharedServices")
+			local evSvc = shared and shared:FindFirstChild("EventInfoService")
+			local ev = evSvc and environment.require(evSvc):GetMainEvent()
+			curId = ev and ev.EventStartInfo and ev.EventStartInfo.CurrencyName or "SnowTokens2026"
+		end)
+		curId = curId or "SnowTokens2026"
+		while context.isAlive() do
+			taskWait(0.4)
+			pcallFn(function()
+				local bagNow, bagMax = api.getBag()
+				local snowBal = profileRef and profileRef.Materials and profileRef.Materials.Owned and tonumberFn(profileRef.Materials.Owned[curId]) or 0
+				local status = api.getStatus()
+				setRow(rows.Session, format(api.getSession()))
+				setRow(rows["Coins / day"], format(api.getRate() * 1440))
+				setRow(rows.Bag, tostringFn(bagNow) .. "/" .. tostringFn(bagMax))
+				setRow(rows["Snow Tokens"], format(snowBal))
+				setRow(rows.Total, format(api.getTotal()))
+				setRow(rows.Status, labels[status] or status)
+			end)
+		end
+	end)
+end
+
+local farmState, _, farmApi, stopFarm = FarmRuntime.install(context)
+FarmRuntime.controls(context, farmApi)
+local eventFarm, stopEventFarm = EventFarm.install(context)
+EventFarm.controls(context, eventFarm)
+local roleFarm, stopRoleFarm = RoleFarm.install(context)
+RoleFarm.controls(context, roleFarm)
+local boxes, stopBoxes = BoxFarm.install(context)
+BoxFarm.controls(context, boxes)
+context.window = Window
+local _, stopWebhook = FarmRuntime.Webhook.install(context)
+
+Window:AddSettingsTab({Title = "Configurations"})
+UbunLuaU:LoadAutoload()
+
+UbunLuaU:OnUnload(function()
+	alive = false
+	pcallFn(FarmRuntime.applyPerformance, context, farmState, false)
+	pcallFn(stopFarm)
+	pcallFn(stopEventFarm)
+	pcallFn(stopRoleFarm)
+	pcallFn(stopBoxes)
+	pcallFn(stopWebhook)
+	for _, connection in ipairs(connections) do
+		pcallFn(function() connection:Disconnect() end)
+	end
+end)
+
+singleton = {
+	window = Window,
+	context = context,
+	api = farmApi,
+	stop = function()
+		Window:Destroy()
+	end,
+}
+getgenv().__skidafAutoFarmStandalone = singleton
+return singleton
