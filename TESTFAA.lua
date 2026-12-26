@@ -4533,33 +4533,105 @@ local AntiAFK = {}
 
 function AntiAFK.install(context)
 	local environment = context.environment
+	local workspace = context.workspace
+	local player = context.player
 	local state = {on = context.configuration.farm.antiAfk == true}
 	local virtualUser
-	pcallFn(function() virtualUser = game:GetService("VirtualUser") end)
-	local function poke()
-		if not virtualUser then return end
+	pcallFn(function()
+		local service = game:GetService("VirtualUser")
+		virtualUser = type(cloneref) == "function" and cloneref(service) or service
+	end)
+	local disabledConnections = {}
+	local idleTracking
+	local onIdled
+	local function findIdleTracking()
+		local scripts = player:FindFirstChild("PlayerScripts")
+		local core = scripts and scripts:FindFirstChild("Scripts")
+		core = core and core:FindFirstChild("Core")
+		return core and core:FindFirstChild("Idle Tracking") or nil
+	end
+	local function disableIdleHandlers()
+		local getConnections = type(getconnections) == "function" and getconnections or get_signal_cons
+		if type(getConnections) == "function" then
+			pcallFn(function()
+				for _, connection in ipairs(getConnections(player.Idled)) do
+					if connection.Function ~= onIdled and not disabledConnections[connection] then
+						local okDisable = false
+						if connection.Disable then
+							okDisable = pcallFn(function() connection:Disable() end)
+						elseif connection.Disconnect then
+							okDisable = pcallFn(function() connection:Disconnect() end)
+						end
+						if okDisable then disabledConnections[connection] = true end
+					end
+				end
+			end)
+		end
 		pcallFn(function()
-			virtualUser:CaptureController()
-			virtualUser:ClickButton2(Vector2.new())
+			idleTracking = idleTracking or findIdleTracking()
+			if idleTracking and idleTracking.Enabled then idleTracking.Enabled = false end
 		end)
 	end
-	context.connect(context.player.Idled, function()
+	local function enableIdleHandlers()
+		for connection in pairs(disabledConnections) do
+			pcallFn(function() connection:Enable() end)
+		end
+		disabledConnections = {}
+		pcallFn(function() if idleTracking then idleTracking.Enabled = true end end)
+	end
+	local function poke()
+		if type(isrbxactive) == "function" then
+			local okActive, active = pcallFn(isrbxactive)
+			if okActive and active == false then return end
+		end
+		if type(mousemoverel) == "function" then
+			pcallFn(function() mousemoverel(1, 0); mousemoverel(-1, 0) end)
+		end
+		if type(keyclick) == "function" then
+			pcallFn(function() keyclick(161) end)
+		elseif type(keypress) == "function" and type(keyrelease) == "function" then
+			pcallFn(function() keypress(161); task.wait(0.05); keyrelease(161) end)
+		end
+		if virtualUser then
+			pcallFn(function() virtualUser:CaptureController() end)
+			local camera = workspace.CurrentCamera
+			local sent = false
+			if camera then
+				sent = pcallFn(function()
+					virtualUser:Button2Down(Vector2.new(), camera.CFrame)
+					task.wait(0.1)
+					virtualUser:Button2Up(Vector2.new(), camera.CFrame)
+				end)
+			end
+			if not sent then pcallFn(function() virtualUser:ClickButton2(Vector2.new()) end) end
+		end
+	end
+	state.setEnabled = function(value)
+		state.on = not not value
+		if state.on then disableIdleHandlers() else enableIdleHandlers() end
+	end
+	onIdled = function()
 		if state.on then poke() end
-	end)
+	end
+	local idleConnection = context.connect(player.Idled, onIdled)
 	taskSpawn(function()
 		while context.isAlive() do
 			taskWait(55)
-			if state.on then poke() end
+			if state.on then disableIdleHandlers(); poke() end
 		end
 	end)
-	return state
+	if state.on then disableIdleHandlers() end
+	return state, function()
+		enableIdleHandlers()
+		pcallFn(function() idleConnection:Disconnect() end)
+	end
 end
 
 function AntiAFK.controls(context, state)
 	local settings = context.configuration.farm
 	local owner = section(coinTab, "Anti AFK")
 	toggle(owner, "AntiAFK", "Disable AFK Kick", "Prevents the 20 minute AFK kick.", state.on, function(value)
-		state.on = not not value
+		state.setEnabled(value)
 		store(settings, "antiAfk", state.on)
 	end)
 end
@@ -4592,7 +4664,7 @@ local voteState, stopMapVote = ServerIdentity.MapVote.install(voteContext)
 MapVoteControls(voteContext, voteState)
 local coinAura = CoinAura.install(context, farmState)
 CoinAura.controls(context, coinAura)
-local antiAfk = AntiAFK.install(context)
+local antiAfk, stopAntiAfk = AntiAFK.install(context)
 AntiAFK.controls(context, antiAfk)
 
 Window:AddSettingsTab({Title = "Configurations", Icon = 9405931578})
@@ -4606,6 +4678,7 @@ UbunLuaU:OnUnload(function()
 	pcallFn(stopRoleFarm)
 	pcallFn(stopBoxes)
 	pcallFn(stopWebhook)
+	pcallFn(stopAntiAfk)
 	pcallFn(stopMapVote)
 	pcallFn(function() voteGui:Destroy() end)
 	for _, connection in ipairs(connections) do
