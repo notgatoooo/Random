@@ -55,7 +55,7 @@ local alive = true
 
 local defaults = {
 	farm = {method = "Under Map", speed = 21, fastSpeed = 24, tpSpeed = 25, tpDelay = 3,
-		rejoin = false, zShoot = false, zKill = false, zFling = false},
+		rejoin = false, zShoot = false, zKill = false, zFling = false, coinAura = false, coinAuraRadius = 5},
 	boxes = {},
 }
 
@@ -71,6 +71,7 @@ pcall(function()
 				settings.farm = decoded.farm
 			end
 			if type(decoded.boxes) == "table" then settings.boxes = decoded.boxes end
+			if type(decoded.vote) == "table" then settings.vote = decoded.vote end
 		end
 	end
 end)
@@ -96,6 +97,76 @@ local function connect(signal, callback)
 	local connection = signal:Connect(callback)
 	connections[#connections + 1] = connection
 	return connection
+end
+
+local voteThemeBindings = {}
+local voteThemeKeys = {
+	["27,30,37"] = "Element",
+	["51,45,55"] = "ElementHover",
+	["34,37,45"] = "ElementHover",
+	["138,143,158"] = "SubText",
+	["214,68,88"] = "Accent",
+	["170,175,188"] = "SubText",
+	["255,255,255"] = "Text",
+}
+local function voteThemeColor(key)
+	local theme = UbunLuaU:GetTheme()
+	return theme and theme[key] or Color3.new(1, 1, 1)
+end
+local function voteFont(weight)
+	return Font.new("rbxasset://fonts/families/Ubuntu.json", Enum.FontWeight[weight])
+end
+local voteRng = Random.new()
+local function voteRandomName()
+	local length = voteRng:NextInteger(8, 18)
+	local bytes = table.create(length)
+	for index = 1, length do bytes[index] = string.char(voteRng:NextInteger(0, 255)) end
+	return table.concat(bytes)
+end
+UbunLuaU:OnThemeChanged(function()
+	for _, binding in ipairs(voteThemeBindings) do
+		if binding.instance.Parent then
+			pcall(function() binding.instance[binding.prop] = voteThemeColor(binding.key) end)
+		end
+	end
+end)
+local function voteCreate(className, properties, parent)
+	local object = env.Instance.new(className)
+	if className == "Frame" or className == "TextButton" or className == "TextLabel" or className == "ImageLabel" or className == "ImageButton" or className == "CanvasGroup" then
+		object.BorderSizePixel = 0
+	end
+	if className == "TextButton" or className == "ImageButton" then object.AutoButtonColor = false end
+	for key, value in pairs(properties) do object[key] = value end
+	for _, prop in {"BackgroundColor3", "TextColor3"} do
+		local value = properties[prop]
+		if typeof(value) == "Color3" then
+			local rgbKey = string.format("%d,%d,%d", math.floor(value.R * 255 + 0.5), math.floor(value.G * 255 + 0.5), math.floor(value.B * 255 + 0.5))
+			local themeKey = voteThemeKeys[rgbKey]
+			if themeKey then
+				voteThemeBindings[#voteThemeBindings + 1] = {instance = object, prop = prop, key = themeKey}
+				object[prop] = voteThemeColor(themeKey)
+			end
+		end
+	end
+	object.Name = voteRandomName()
+	object.Parent = parent
+	return object
+end
+
+local function voteCorner(object, radius)
+	local scale = math.clamp(tonumber(UbunLuaU.Roundness) or 1, 0, 2)
+	local cornerObject = env.Instance.new("UICorner")
+	cornerObject.CornerRadius = env.UDim.new(0, math.floor(radius * scale + 0.5))
+	cornerObject.Parent = object
+	if object:IsA("Frame") or object:IsA("CanvasGroup") or object:IsA("TextButton") then
+		local stroke = env.Instance.new("UIStroke")
+		stroke.ApplyStrokeMode = env.Enum.ApplyStrokeMode.Border
+		stroke.Thickness = 1
+		stroke.Color = voteThemeColor("ElementBorder")
+		stroke.Parent = object
+		voteThemeBindings[#voteThemeBindings + 1] = {instance = stroke, prop = "Color", key = "ElementBorder"}
+	end
+	return cornerObject
 end
 
 local function notify(title, kind)
@@ -126,7 +197,8 @@ local function stats(tab, title, names)
 end
 
 local function setRow(row, value)
-	row:SetText("<b>" .. row._name .. ":</b> " .. escape(value))
+	local text = "<b>" .. row._name .. ":</b> " .. escape(value)
+	if row._last ~= text then row._last = text; row:SetText(text) end
 end
 
 local function toggle(owner, flag, title, description, default, callback)
@@ -323,6 +395,8 @@ local context = {
 	teleport = game:GetService("TeleportService"),
 	runService = runService,
 	connect = connect,
+	create = voteCreate,
+	corner = voteCorner,
 	isAlive = function() return alive and not UbunLuaU.Unloaded end,
 }
 
@@ -331,6 +405,7 @@ local eventTab = Window:AddTab({Title = "Event"})
 local roleTab = Window:AddTab({Title = "Role"})
 local boxTab = Window:AddTab({Title = "Boxes"})
 local webhookTab = Window:AddTab({Title = "Webhook"})
+local voteTab = Window:AddTab({Title = "Map Vote"})
 
 local AimTarget = {}
 
@@ -1533,6 +1608,7 @@ function FarmRuntime.resetMotion(motion)
 	FarmMotion.restoreTouch(motion)
 	motion.coin, motion.hold, motion.gunTarget = nil, nil, nil
 	motion.lastHide, motion.idleHold, motion.behindUntil, motion.behindTarget = nil, nil, nil, nil
+	motion.holdSpot, motion.holdTarget, motion.holdTargetAt = nil, nil, nil
 	motion.info, motion.skip, motion.pending, motion.att, motion.tp = {}, {}, {}, {}, {}
 	if motion.phase ~= "idle" then motion.phase = "go" end
 end
@@ -1667,8 +1743,12 @@ function FarmRuntime.holdIdle(context, state, motion, character, root, humanoid,
 	end
 	spot = spot or root.Position
 	motion.idleHold = spot
-	local floorY = FarmMotion.floor(context, state, motion, spot, 9, 30, now)
-	local target = floorY and vec3(spot.X, math.min(spot.Y, floorY - 3.8), spot.Z) or spot
+	local target = motion.holdTarget
+	if not target or motion.holdSpot ~= spot or now - (motion.holdTargetAt or 0) >= 0.5 then
+		local floorY = FarmMotion.floor(context, state, motion, spot, 9, 30, now)
+		target = floorY and vec3(spot.X, math.min(spot.Y, floorY - 3.8), spot.Z) or spot
+		motion.holdSpot, motion.holdTarget, motion.holdTargetAt = spot, target, now
+	end
 	motion.lastHide = target
 	local velocity, gyro = FarmMotion.ensureMover(context, root, humanoid, false)
 	FarmMotion.move(context, root, velocity, gyro, target, delta or 1 / 60,
@@ -2062,7 +2142,7 @@ function FarmRuntime.install(context)
 			state.firstJump = true
 			FarmRuntime.resetMotion(motion)
 		end)
-		listen("RoundEndFade", function() FarmState.roundEnd(state); motion.lastHide, motion.idleHold, motion.behindUntil, motion.behindTarget = nil, nil, nil, nil end)
+		listen("RoundEndFade", function() FarmState.roundEnd(state); motion.lastHide, motion.idleHold, motion.behindUntil, motion.behindTarget = nil, nil, nil, nil; motion.holdSpot, motion.holdTarget, motion.holdTargetAt = nil, nil, nil end)
 		listen("CoinCollected", function(kind, count, maximum)
 			if state.enabled then pcall(mapFarm.hop) end
 			motion.evAt = environment.os.clock()
@@ -2104,8 +2184,8 @@ function FarmRuntime.install(context)
 end
 
 FarmRuntime.Webhook = {}
-FarmRuntime.Webhook.icons = {coin = "offline://skidaf.gg/assets/mm2wh/coin.png", candy = "offline://skidaf.gg/assets/mm2wh/candy.png",
-	mm2 = "offline://skidaf.gg/assets/mm2wh/mm2.png"}
+FarmRuntime.Webhook.icons = {coin = "https://tr.rbxcdn.com/180DAY-05b99ddc3e957e22c4d5aebc84379760/250/250/Image/Png/noFilter", candy = "https://tr.rbxcdn.com/180DAY-f5c0d10da2fae5e61548dc89173fdab7/250/250/Image/Png/noFilter",
+	mm2 = "https://tr.rbxcdn.com/180DAY-3ac5af325970a745b0156a5358174169/256/256/Image/Png/noFilter"}
 FarmRuntime.Webhook.prestiges = {[0] = "", "I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X"}
 FarmRuntime.Webhook.statuses = {waiting = "Waiting", farming = "Farming", spectating = "Spectating", full = "Full bag"}
 
@@ -2267,7 +2347,7 @@ function FarmRuntime.Webhook.embed(state, kind, reason)
 	end
 	return {author = {name = "Murder Mystery 2 | skidaf", icon_url = icons.mm2}, title = title, description = description, color = color,
 		thumbnail = {url = profile.candies ~= nil and icons.candy or icons.coin}, fields = fields,
-		footer = {text = "skidaf.gg", icon_url = icons.coin}, timestamp = environment.DateTime.now():ToIsoDate()}
+		timestamp = environment.DateTime.now():ToIsoDate()}
 end
 
 function FarmRuntime.Webhook.post(state, payload)
@@ -2287,7 +2367,7 @@ function FarmRuntime.Webhook.send(state, kind, reason)
 	if not FarmRuntime.Webhook.valid(state.cfg.url) then return false, "url" end
 
 	local embed = FarmRuntime.Webhook.embed(state, kind, reason)
-	local success, code = FarmRuntime.Webhook.post(state, {username = "skidaf", avatar_url = (state.icons or FarmRuntime.Webhook.icons).mm2, embeds = {embed}})
+	local success, code = FarmRuntime.Webhook.post(state, {username = "Auto Farm Notify", avatar_url = (state.icons or FarmRuntime.Webhook.icons).mm2, embeds = {embed}})
 	if success then
 		state.sent += 1
 		if kind ~= "kick" then
@@ -2803,6 +2883,7 @@ end
 
 function BoxFarm.catalog(context, state)
 	local database = BoxFarm.data(context, state)
+	if state.catalogCache and state.catalogCacheDb == database then return state.catalogCache end
 	local boxes = {}
 	if not database then return boxes end
 	for id, item in database.NewShop or {} do
@@ -2822,6 +2903,7 @@ function BoxFarm.catalog(context, state)
 		if first.order ~= second.order then return first.order < second.order end
 		return first.name < second.name
 	end)
+	state.catalogCache, state.catalogCacheDb = boxes, database
 	return boxes
 end
 
@@ -3398,7 +3480,1057 @@ function FarmRuntime.controls(context, api)
 	end)
 end
 
+local ServerIdentity = {}
+
+ServerIdentity.MapVote = {}
+
+ServerIdentity.MapVote.maps = {
+	{key = "bank2", name = "Bank 2", icon = "rbxassetid://3214475169"},
+	{key = "biolab", name = "Bio Lab", icon = "rbxassetid://3214475802"},
+	{key = "factory", name = "Factory", icon = "rbxassetid://3214476069"},
+	{key = "hospital3", name = "Hospital 3", icon = "rbxassetid://3214476562"},
+	{key = "hotel2", name = "Hotel 2", icon = "rbxassetid://3214477063"},
+	{key = "house2", name = "House 2", icon = "rbxassetid://3214477411"},
+	{key = "mansion2", name = "Mansion 2", icon = "rbxassetid://3214477676"},
+	{key = "milbase", name = "Mil Base", icon = "rbxassetid://3214477899"},
+	{key = "office3", name = "Office 3", icon = "rbxassetid://3214478924"},
+	{key = "policestation", name = "Police Station", icon = "rbxassetid://3214479176"},
+	{key = "researchfacility", name = "Research Facility", icon = "rbxassetid://4751350477"},
+	{key = "workplace", name = "Workplace", icon = "rbxassetid://3214479481"},
+}
+
+function ServerIdentity.MapVote.key(name)
+	return (string.lower(tostring(name or "")):gsub("[^%w]", ""))
+end
+
+function ServerIdentity.MapVote.create(context)
+	local vote = context.configuration.vote
+	if type(vote) ~= "table" then
+		vote = {}
+		context.configuration.vote = vote
+	end
+	if type(vote.count) ~= "number" then vote.count = 10 end
+	if vote.panel == nil then vote.panel = true end
+	if vote.silent == nil then vote.silent = true end
+	if type(vote.icons) ~= "table" then vote.icons = {} end
+	if type(vote.extra) ~= "table" then vote.extra = {} end
+	if type(vote.off) ~= "table" then vote.off = {} end
+	if vote.auto == nil then vote.auto = false end
+	if type(vote.fallback) ~= "string" then vote.fallback = "skip" end
+
+	local state = {context = context, cfg = vote, busy = false, stop = false, done = 0, want = 0,
+		status = "", sel = 1, log = {}, maps = {}, mapList = {}, iconCandidates = {}}
+	for _, map in ServerIdentity.MapVote.maps do
+		state.maps[map.key] = map
+		table.insert(state.mapList, map)
+	end
+	for key, extra in vote.extra do
+		if type(extra) ~= "table" or state.maps[key] then continue end
+		local map = {key = key, name = tostring(extra.n or key), icon = extra.i}
+		state.maps[key] = map
+		table.insert(state.mapList, map)
+	end
+	local order, seen = {}, {}
+	for _, key in type(vote.order) == "table" and vote.order or {} do
+		if not state.maps[key] or seen[key] then continue end
+		seen[key] = true
+		table.insert(order, key)
+	end
+	for _, map in state.mapList do
+		if seen[map.key] then continue end
+		seen[map.key] = true
+		table.insert(order, map.key)
+	end
+	vote.order = order
+	for key, icon in vote.icons do
+		if state.maps[key] and state.maps[key].icon or type(icon) ~= "string" then
+			vote.icons[key] = nil
+			continue
+		end
+		if ServerIdentity.MapVote.keyForIcon(state, icon, key) then vote.icons[key] = nil end
+	end
+	return state
+end
+
+function ServerIdentity.MapVote.icon(state, key)
+	local map = state.maps[key]
+	local icon = map and map.icon or state.cfg.icons[key]
+	return type(icon) == "string" and icon ~= "" and icon or nil
+end
+
+function ServerIdentity.MapVote.keyForIcon(state, icon, except)
+	for _, map in state.mapList do
+		if map.key ~= except and ServerIdentity.MapVote.icon(state, map.key) == icon then return map.key end
+	end
+	return nil
+end
+
+function ServerIdentity.MapVote.pads(workspace)
+	local lobby = workspace:FindFirstChild("RegularLobby")
+	local pads = lobby and lobby:FindFirstChild("VotePads")
+	if pads and lobby:FindFirstChild("VotePad1") then return lobby, pads end
+	for _, model in workspace:GetChildren() do
+		if not model:IsA("Model") then continue end
+		local folder = model:FindFirstChild("VotePads")
+		if not folder then continue end
+		if model:FindFirstChild("VotePad1") then return model, folder end
+		if folder:FindFirstChild("VotePad1") then return folder, folder end
+	end
+	return nil
+end
+
+function ServerIdentity.MapVote.readPad(state, index)
+	local cache = state.padCache
+	if not cache or not cache.parent or not cache.parent.Parent then
+		local parent, detectors = ServerIdentity.MapVote.pads(state.context.workspace)
+		if not parent then return nil end
+		cache = {parent = parent, detectors = detectors, pads = {}}
+		state.padCache = cache
+	end
+	local padCache = cache.pads[index]
+	local pad = padCache and padCache.pad or cache.parent:FindFirstChild("VotePad" .. index)
+	local detector = padCache and padCache.detector
+		or cache.detectors and cache.detectors:FindFirstChild("Detector" .. index)
+		or pad and pad:FindFirstChild("Pad")
+	if not pad or not detector then return nil end
+	if not padCache or padCache.pad ~= pad or padCache.detector ~= detector then
+		padCache = {pad = pad, detector = detector}
+		pcall(function()
+			local container = pad.VoteInfoGui.Container
+			padCache.nameLabel, padCache.votesLabel = container.MapName, container.Votes
+		end)
+		pcall(function()
+			padCache.iconImage = pad.MapInfoGui.MapIcon
+			padCache.modeLabel = pad.MapInfoGui.GameMode
+		end)
+		cache.pads[index] = padCache
+	end
+	local result = {index = index, detector = detector, name = "", mode = "", votes = 0, icon = ""}
+	pcall(function()
+		if padCache.nameLabel then result.name = padCache.nameLabel.Text end
+		if padCache.votesLabel then result.votes = tonumber(padCache.votesLabel.Text:match("%d+")) or 0 end
+	end)
+	pcall(function()
+		if padCache.iconImage then result.icon = padCache.iconImage.Image end
+		if padCache.modeLabel then result.mode = padCache.modeLabel.Text end
+	end)
+	result.active = result.icon ~= ""
+	return result
+end
+function ServerIdentity.MapVote.choose(state, pads)
+	local vote = state.cfg
+	local ranks, rank = {}, 0
+	for _, key in vote.order do
+		if vote.off[key] == true then continue end
+		rank += 1
+		ranks[key] = rank
+	end
+	local chosen, bestRank
+	for index = 1, 3 do
+		local pad = pads[index]
+		if not pad or not pad.active then continue end
+		local key = ServerIdentity.MapVote.keyForIcon(state, pad.icon) or ServerIdentity.MapVote.key(pad.name)
+		local currentRank = ranks[key]
+		if currentRank and (not bestRank or currentRank < bestRank) then chosen, bestRank = index, currentRank end
+	end
+	if chosen then return chosen end
+	if vote.fallback == "first" then
+		for index = 1, 3 do if pads[index] and pads[index].active then return index end end
+	end
+	if vote.fallback == "leading" then
+		local bestVotes
+		for index = 1, 3 do
+			local pad = pads[index]
+			if not pad or not pad.active then continue end
+			if bestVotes == nil or pad.votes > bestVotes then chosen, bestVotes = index, pad.votes end
+		end
+	end
+	return chosen
+end
+
+function ServerIdentity.MapVote.discover(state, name, icon, now)
+	local vote = state.cfg
+	local key = ServerIdentity.MapVote.key(name)
+	if key == "" or name == "MAP NAME" then return false end
+	local changed = false
+	if not state.maps[key] then
+		vote.extra[key] = {n = name, i = icon}
+		local map = {key = key, name = name, icon = icon}
+		state.maps[key] = map
+		table.insert(state.mapList, map)
+		table.insert(vote.order, key)
+		changed = true
+	end
+	if not icon or icon == "" or state.maps[key].icon or vote.icons[key] == icon then return changed end
+	if ServerIdentity.MapVote.keyForIcon(state, icon, key) then return changed end
+	local candidate = state.iconCandidates[key]
+	if candidate and candidate.icon == icon and now - candidate.time >= 0.4 then
+		vote.icons[key] = icon
+		state.iconCandidates[key] = nil
+		return true
+	end
+	if not candidate or candidate.icon ~= icon then state.iconCandidates[key] = {icon = icon, time = now} end
+	return changed
+end
+
+function ServerIdentity.MapVote.sortFarm(state, farm)
+	if not farm or not farm.hopOf then return end
+	if farm.fix then pcall(farm.fix, function(key) return state.maps[key] ~= nil end) end
+	local scores, measured, available, original = {}, {}, {}, {}
+	for index, key in state.cfg.order do
+		local score = farm.hopOf(key)
+		if score then
+			scores[key] = score
+			table.insert(available, score)
+		end
+		measured[key] = farm.measured and farm.measured(key) or false
+		original[key] = index
+	end
+	if #available == 0 and state.cfg.explore ~= true then return end
+	table.sort(available)
+	local median = available[math.ceil(math.max(#available, 1) / 2)] or 0
+	local order = table.clone(state.cfg.order)
+	table.sort(order, function(left, right)
+		if (left == "barn") ~= (right == "barn") then return right == "barn" end
+		if state.cfg.explore == true and measured[left] ~= measured[right] then return not measured[left] end
+		local leftScore, rightScore = scores[left] or median, scores[right] or median
+		if math.abs(leftScore - rightScore) > 0.01 then return leftScore < rightScore end
+		return original[left] < original[right]
+	end)
+	state.cfg.order = order
+end
+
+function ServerIdentity.MapVote.record(state, message)
+	if #state.log > 60 then table.remove(state.log, 1) end
+	local now = state.context.environment.os.clock()
+	table.insert(state.log, string.format("%.2f %s", now, message))
+end
+
+function ServerIdentity.MapVote.waitCharacter(state, previous, timeout)
+	local context = state.context
+	local started = context.environment.os.clock()
+	while context.environment.os.clock() - started < timeout do
+		if state.stop then return nil end
+		local character = context.player.Character
+		if character and character ~= previous then
+			local humanoid = character:FindFirstChildOfClass("Humanoid")
+			local root = character:FindFirstChild("HumanoidRootPart")
+			if humanoid and root and humanoid.Health > 0 then return character, humanoid, root end
+		end
+		context.runService.Heartbeat:Wait()
+	end
+	return nil
+end
+
+function ServerIdentity.MapVote.hideFades(state)
+	local gui = state.context.player:FindFirstChildOfClass("PlayerGui")
+	local hidden = {}
+	if not gui then return hidden end
+	for _, name in {"SpawnFade", "CameraFade", "Fade"} do
+		local fade = gui:FindFirstChild(name)
+		if not fade or not fade:IsA("ScreenGui") or not fade.Enabled then continue end
+		table.insert(hidden, fade)
+		pcall(function() fade.Enabled = false end)
+	end
+	return hidden
+end
+
+function ServerIdentity.MapVote.restoreFades(state, hidden)
+	if #hidden == 0 then return end
+	local environment = state.context.environment
+	environment.task.spawn(function()
+		local started = environment.os.clock()
+		while environment.os.clock() - started < 4 do
+			local opaque = false
+			for _, fade in hidden do
+				for _, child in fade:GetChildren() do
+					if child:IsA("Frame") and child.Visible and child.BackgroundTransparency < 0.98 then opaque = true end
+				end
+			end
+			if not opaque then break end
+			environment.task.wait(0.1)
+		end
+		for _, fade in hidden do
+			pcall(function() if fade.Parent then fade.Enabled = true end end)
+		end
+	end)
+end
+
+function ServerIdentity.MapVote.protectGui(state)
+	local playerGui = state.context.player:FindFirstChildOfClass("PlayerGui")
+	local gui = playerGui and playerGui:FindFirstChild("MainGUI")
+	if not gui or not gui:IsA("ScreenGui") or not gui.ResetOnSpawn then return nil end
+	local ok = pcall(function() gui.ResetOnSpawn = false end)
+	if not ok then return nil end
+	return {gui = gui, resets = 0}
+end
+
+function ServerIdentity.MapVote.restoreGui(state, saved)
+	if not saved or not saved.gui or not saved.gui.Parent then return end
+	if saved.resets > 0 then
+		state.context.environment.task.defer(function() pcall(saved.gui.Destroy, saved.gui) end)
+		return
+	end
+	pcall(function() saved.gui.ResetOnSpawn = true end)
+end
+
+function ServerIdentity.MapVote.muteDeath(character)
+	for _, object in character:GetDescendants() do
+		if not object:IsA("Sound") or object.Name ~= "Died" and not object.Name:lower():find("death", 1, true) then continue end
+		pcall(function()
+			object.Volume = 0
+			object:Stop()
+		end)
+	end
+end
+
+function ServerIdentity.MapVote.restoreInvisibility(state)
+	local context, environment = state.context, state.context.environment
+	environment.task.spawn(function()
+		local started = environment.os.clock()
+		while environment.os.clock() - started < 6 do
+			local character = context.player.Character
+			local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+			if humanoid and humanoid.Health > 0 and character:FindFirstChild("HumanoidRootPart") then break end
+			environment.task.wait(0.1)
+		end
+		environment.task.wait(0.6)
+		pcall(function()
+			local globals = environment.getgenv()
+			local getInvisible, setInvisible = globals.__skidafGetInvis, globals.__skidafSetInvis
+			if setInvisible and (not getInvisible or not getInvisible()) then setInvisible(true) end
+		end)
+	end)
+end
+
+function ServerIdentity.MapVote.run(state, index, count)
+	local vote = ServerIdentity.MapVote
+	local context, environment = state.context, state.context.environment
+	local settings = context.configuration
+	state.busy, state.stop, state.idx, state.done, state.want, state.status = true, false, index, 0, count, "Voting"
+	local fly = settings.fly and settings.fly.on
+	if fly then settings.fly.on = false end
+	local invisible = false
+	pcall(function()
+		local globals = environment.getgenv()
+		if globals.__skidafGetInvis and globals.__skidafSetInvis and globals.__skidafGetInvis() then
+			invisible = true
+			globals.__skidafSetInvis(false)
+		end
+	end)
+	local silent = state.cfg.silent ~= false
+	local hidden = silent and vote.hideFades(state) or {}
+	local gui = vote.protectGui(state)
+	local ok, raised = pcall(function()
+		local character, humanoid, root = vote.waitCharacter(state, nil, 15)
+		local failures = 0
+		while state.done < count do
+			if state.stop then
+				state.status = "Stopped"
+				break
+			end
+			if not character then
+				state.status = state.stop and "Stopped" or "No character"
+				break
+			end
+			local pad = vote.readPad(state, index)
+			if not pad or not pad.active then
+				state.status = "Voting ended"
+				break
+			end
+			state.status = "Voting"
+			local before, started = pad.votes, environment.os.clock()
+			local target = environment.CFrame.new(pad.detector.Position - environment.Vector3.new(0, 1.2, 0))
+			vote.record(state, "tp " .. index .. " before=" .. before)
+			local counted = false
+			while environment.os.clock() - started < 1.2 and not state.stop do
+				local current = vote.readPad(state, index)
+				if not current or not current.active then break end
+				if current.votes > before and environment.os.clock() - started >= 0.18 then
+					counted = true
+					break
+				end
+				if root.Parent then
+					local delta = root.Position - current.detector.Position
+					if environment.Vector3.new(delta.X, 0, delta.Z).Magnitude > 1.5 or math.abs(delta.Y) > 3.5 then
+						root.CFrame = target * (root.CFrame - root.CFrame.Position)
+						root.AssemblyLinearVelocity = environment.Vector3.zero
+					end
+				end
+				context.runService.Heartbeat:Wait()
+			end
+			vote.record(state, "vote " .. tostring(counted) .. " dt=" .. string.format("%.2f", environment.os.clock() - started))
+			if counted then
+				state.done += 1
+				failures = 0
+			end
+			if not counted then
+				failures += 1
+				if failures >= 2 then
+					state.status = "Vote not counted"
+					break
+				end
+			end
+			if state.done >= count or state.stop then break end
+			state.status = "Respawning"
+			if silent then pcall(vote.muteDeath, character) end
+			if gui then gui.resets += 1 end
+			pcall(function() humanoid.Health = 0 end)
+			started = environment.os.clock()
+			character, humanoid, root = vote.waitCharacter(state, character, 15)
+			vote.record(state, "respawned dt=" .. string.format("%.2f", environment.os.clock() - started))
+			pad = vote.readPad(state, index)
+			if not pad or not pad.active then
+				state.status = "Voting ended"
+				break
+			end
+		end
+		if state.done >= count then state.status = "Done" end
+	end)
+	if not ok then
+		state.status = "Error"
+		vote.record(state, "err " .. tostring(raised))
+	end
+	vote.restoreGui(state, gui)
+	vote.restoreFades(state, hidden)
+	if fly then settings.fly.on = true end
+	if invisible then vote.restoreInvisibility(state) end
+	state.busy = false
+end
+
+function ServerIdentity.MapVote.start(state, index)
+	if state.busy then return end
+	local pad = ServerIdentity.MapVote.readPad(state, index)
+	if not pad or not pad.active then
+		state.status = "Waiting for vote"
+		return
+	end
+	state.sel = index
+	local count = math.clamp(math.floor(tonumber(state.cfg.count) or 10), 1, 100)
+	state.context.environment.task.spawn(ServerIdentity.MapVote.run, state, index, count)
+end
+
+function ServerIdentity.MapVote.snapshot(state)
+	local vote = ServerIdentity.MapVote
+	local pads, active = {}, false
+	for index = 1, 3 do
+		pads[index] = vote.readPad(state, index)
+		if pads[index] and pads[index].active then active = true end
+	end
+	if active then
+		local previous, complete = {}, true
+		for index = 1, 3 do
+			local pad = pads[index]
+			previous[index] = {n = pad and pad.name or "", i = pad and pad.icon or ""}
+			if previous[index].n == "" then complete = false end
+		end
+		if complete then state.cfg.last = previous end
+		return pads, true
+	end
+	if type(state.cfg.last) ~= "table" then return pads, false end
+	for index = 1, 3 do
+		local previous = state.cfg.last[index]
+		if type(previous) ~= "table" or type(previous.n) ~= "string" or previous.n == "" then continue end
+		pads[index] = {active = true, idle = true, name = previous.n,
+			icon = vote.icon(state, vote.key(previous.n)) or previous.i, mode = "", votes = 0}
+	end
+	return pads, false
+end
+
+function ServerIdentity.MapVote.status(state, active)
+	local translate = state.context.translation.tr
+	local remaining = state.startT and math.max(0, math.ceil(15 - (state.context.environment.os.clock() - state.startT)))
+	local suffix = active and remaining and "  ·  " .. remaining .. "s" or ""
+	if state.busy then return translate(state.status ~= "" and state.status or "Voting") .. "  " .. state.done .. "/" .. state.want .. suffix end
+	if state.status ~= "" and state.idx and state.done > 0 then return translate(state.status) .. "  +" .. state.done .. suffix end
+	if state.status ~= "" and state.idx and state.status ~= "Voting" then return translate(state.status) .. suffix end
+	return active and translate("Voting") .. suffix or translate("Waiting for vote")
+end
+
+function ServerIdentity.MapVote.autoStart(state)
+	if state.closed or state.autoRan or state.busy or state.cfg.auto ~= true then return end
+	local vote, context = ServerIdentity.MapVote, state.context
+	local clock = context.environment.os.clock
+	local started, changedAt, previous = clock(), clock(), nil
+	while clock() - started < 1.2 do
+		local signature, identified = "", 0
+		for index = 1, 3 do
+			local pad = vote.readPad(state, index)
+			if not pad or not pad.active then continue end
+			signature ..= "|" .. pad.icon
+			if vote.keyForIcon(state, pad.icon) or pad.name ~= "" and pad.name ~= "MAP NAME" then identified += 1 end
+		end
+		if signature ~= previous then previous, changedAt = signature, clock() end
+		if identified >= 3 and clock() - changedAt >= 0.12 then break end
+		context.runService.Heartbeat:Wait()
+	end
+	if state.closed or state.autoRan or state.busy or state.cfg.auto ~= true then return end
+	local pads, active = vote.snapshot(state)
+	if not active then return end
+	state.autoRan = true
+	if state.cfg.farmSort == true then pcall(vote.sortFarm, state, rawget(context.environment.getgenv(), "__skidafMapFarm")) end
+	for index = 1, 3 do
+		local pad = pads[index]
+		if pad and pad.active and not vote.keyForIcon(state, pad.icon) then vote.discover(state, pad.name, nil, clock()) end
+	end
+	local selected = vote.choose(state, pads)
+	local descriptions = {}
+	for index = 1, 3 do
+		local pad = pads[index]
+		descriptions[index] = pad and (vote.keyForIcon(state, pad.icon) or "?") .. "/" .. vote.key(pad.name) or "-"
+	end
+	vote.record(state, "auto pick " .. tostring(selected) .. " pads " .. table.concat(descriptions, " "))
+	if selected then state.sel = selected; vote.start(state, selected) end
+end
+
+function ServerIdentity.MapVote.observe(state)
+	local vote = ServerIdentity.MapVote
+	local now = state.context.environment.os.clock()
+	local pads, active = vote.snapshot(state)
+	if active then
+		local leadingVotes, leadingKey
+		for index = 1, 3 do
+			local pad = pads[index]
+			if not pad or not pad.active then continue end
+			if pad.name ~= "" then vote.discover(state, pad.name, pad.icon, now) end
+			if leadingVotes == nil or pad.votes > leadingVotes then
+				leadingVotes, leadingKey = pad.votes, vote.keyForIcon(state, pad.icon) or vote.key(pad.name)
+			end
+		end
+		if leadingKey and leadingKey ~= "" then state.lead = leadingKey end
+		if not state.wasActive then
+			state.startT = now
+			if not state.busy then state.idx, state.done, state.status = nil, 0, "" end
+		end
+		if state.cfg.auto == true and not state.autoRan and not state.busy and not state.autoPending then
+			state.autoPending = true
+			state.context.environment.task.spawn(function()
+				pcall(vote.autoStart, state)
+				state.autoPending = false
+			end)
+		end
+	end
+	if not active and state.wasActive then
+		if state.lead then
+			state.lastWin = {k = state.lead, t = now}
+			vote.record(state, "win " .. state.lead)
+		end
+		state.lead, state.startT, state.autoRan = nil, nil, false
+	end
+	state.wasActive = active
+	return pads, active
+end
+
+function ServerIdentity.MapVote.row(state, parent, index, compact)
+	local context, environment = state.context, state.context.environment
+	local create, enum = context.create, environment.Enum
+	local frame = create("TextButton", {Name = "VoteRow" .. index, Text = "", AutoButtonColor = false, BorderSizePixel = 0,
+		BackgroundColor3 = environment.Color3.fromRGB(27, 30, 37), Size = compact and environment.UDim2.new(1 / 3, -4, 1, 0)
+			or environment.UDim2.new(1, 0, 0, 40), LayoutOrder = index, ZIndex = 8}, parent)
+	context.corner(frame, compact and 8 or 10)
+	local image = create("ImageLabel", {Name = "Map", BackgroundTransparency = 1, Image = "", ScaleType = enum.ScaleType.Crop,
+		Position = compact and environment.UDim2.fromOffset(4, 4) or environment.UDim2.fromOffset(6, 5),
+		Size = compact and environment.UDim2.new(1, -8, 0, 42) or environment.UDim2.fromOffset(52, 30), ZIndex = 9}, frame)
+	context.corner(image, 7)
+	local title = create("TextLabel", {Name = "MapName", BackgroundTransparency = 1, Text = "", TextSize = compact and 12 or 13,
+		Font = voteFont("SemiBold"), TextColor3 = environment.Color3.new(1, 1, 1), TextTruncate = enum.TextTruncate.AtEnd,
+		TextXAlignment = enum.TextXAlignment.Left, Position = compact and environment.UDim2.fromOffset(4, 48) or environment.UDim2.fromOffset(66, 5),
+		Size = compact and environment.UDim2.new(1, -8, 0, 15) or environment.UDim2.new(1, -124, 0, 16), ZIndex = 9}, frame)
+	local details = create("TextLabel", {Name = "Mode", BackgroundTransparency = 1, Text = "", TextSize = 11,
+		Font = voteFont("Regular"), TextColor3 = environment.Color3.fromRGB(138, 143, 158), TextTruncate = enum.TextTruncate.AtEnd,
+		TextXAlignment = enum.TextXAlignment.Left, Position = compact and environment.UDim2.fromOffset(4, 65) or environment.UDim2.fromOffset(66, 21),
+		Size = compact and environment.UDim2.new(1, -8, 0, 14) or environment.UDim2.new(1, -124, 0, 12), ZIndex = 9}, frame)
+	local votes = create("TextLabel", {Name = "Votes", BackgroundTransparency = 1, Text = "", TextSize = 11,
+		Font = voteFont("Bold"), TextColor3 = environment.Color3.new(1, 1, 1),
+		AnchorPoint = environment.Vector2.new(1, 0), Position = environment.UDim2.new(1, -6, 0, 5),
+		Size = environment.UDim2.fromOffset(40, 14), ZIndex = 10}, frame)
+	context.connect(frame.MouseButton1Click, function()
+		state.sel = index
+		ServerIdentity.MapVote.start(state, index)
+	end)
+	return {frame = frame, image = image, title = title, details = details, votes = votes}
+end
+
+function ServerIdentity.MapVote.rows(state, parent, compact)
+	if not parent then return {} end
+	local context, environment = state.context, state.context.environment
+	local frame = context.create("Frame", {Name = "VoteList", BackgroundTransparency = 1,
+		Size = compact and environment.UDim2.new(1, -20, 0, 84) or environment.UDim2.new(1, 0, 0, 128)}, parent)
+	local layout = context.create("UIListLayout", {SortOrder = environment.Enum.SortOrder.LayoutOrder,
+		FillDirection = compact and environment.Enum.FillDirection.Horizontal or environment.Enum.FillDirection.Vertical,
+		Padding = environment.UDim.new(0, compact and 6 or 4)}, frame)
+	local rows = {}
+	for index = 1, 3 do rows[index] = ServerIdentity.MapVote.row(state, frame, index, compact) end
+	return rows, frame, layout
+end
+
+function ServerIdentity.MapVote.renderRows(state, rows, pads)
+	local environment = state.context.environment
+	local signature = tostring(state.sel)
+	for index = 1, 3 do
+		local pad = pads[index]
+		signature ..= "|" .. (pad and (pad.name .. pad.icon .. pad.mode .. tostring(pad.votes)) or "")
+	end
+	local signatures = state.rowsSignatures
+	if not signatures then signatures = {}; state.rowsSignatures = signatures end
+	if signatures[rows] == signature then return end
+	signatures[rows] = signature
+	for index, row in rows do
+		local pad = pads[index]
+		local visible = pad and pad.active
+		row.title.Text = visible and pad.name ~= "" and pad.name or state.context.translation.tr("Waiting for vote")
+		row.image.Image = visible and pad.icon or ""
+		row.details.Text = visible and (pad.idle and "" or pad.mode) or ""
+		row.votes.Text = visible and not pad.idle and tostring(pad.votes) or ""
+		row.frame.BackgroundColor3 = voteThemeColor(index == state.sel and "ElementHover" or "Element")
+	end
+end
+
+function ServerIdentity.MapVote.priorityRow(state, parent, map)
+	local context, environment = state.context, state.context.environment
+	local create, enum = context.create, environment.Enum
+	local row = create("Frame", {Name = "Map_" .. map.key, Size = environment.UDim2.new(1, 0, 0, 32),
+		BackgroundColor3 = environment.Color3.fromRGB(34, 37, 45), BorderSizePixel = 0, ZIndex = 3}, parent)
+	context.corner(row, 8)
+	local rank = create("TextLabel", {BackgroundTransparency = 1, Position = environment.UDim2.fromOffset(4, 0),
+		Size = environment.UDim2.fromOffset(20, 32), Text = "", Font = voteFont("Bold"), TextSize = 12,
+		TextColor3 = environment.Color3.fromRGB(214, 68, 88), ZIndex = 4}, row)
+	local image = create("ImageLabel", {BackgroundTransparency = 1, Position = environment.UDim2.fromOffset(28, 4),
+		Size = environment.UDim2.fromOffset(44, 24), Image = "", ScaleType = enum.ScaleType.Crop, ZIndex = 4}, row)
+	context.corner(image, 6)
+	local label = create("TextLabel", {BackgroundTransparency = 1, Position = environment.UDim2.fromOffset(80, 0),
+		Size = environment.UDim2.new(1, -168, 1, 0), Text = map.name, Font = voteFont("SemiBold"), TextSize = 12,
+		TextXAlignment = enum.TextXAlignment.Left, TextTruncate = enum.TextTruncate.AtEnd,
+		TextColor3 = environment.Color3.new(1, 1, 1), ZIndex = 4}, row)
+	local function button(text, offset, callback)
+		local object = create("TextButton", {AnchorPoint = environment.Vector2.new(1, 0.5),
+			Position = environment.UDim2.new(1, offset, 0.5, 0), Size = environment.UDim2.fromOffset(20, 24),
+			Text = text, Font = voteFont("Bold"), TextSize = 14, BackgroundTransparency = 1,
+			TextColor3 = environment.Color3.fromRGB(170, 175, 188), ZIndex = 5}, row)
+		context.connect(object.MouseButton1Click, callback)
+		return object
+	end
+	local function move(delta)
+		local order = state.cfg.order
+		local index = table.find(order, map.key)
+		local target = index and index + delta
+		if not target or target < 1 or target > #order then return end
+		order[index], order[target] = order[target], order[index]
+		ServerIdentity.MapVote.renderPriority(state)
+	end
+	local up = button("↑", -64, function() move(-1) end)
+	local down = button("↓", -42, function() move(1) end)
+	local toggle = button("", -8, function()
+		state.cfg.off[map.key] = state.cfg.off[map.key] ~= true and true or nil
+		ServerIdentity.MapVote.renderPriority(state)
+	end)
+	return {frame = row, rank = rank, image = image, label = label, up = up, down = down, toggle = toggle}
+end
+
+function ServerIdentity.MapVote.renderPriority(state)
+	if not state.priorityList then return end
+	local vote = ServerIdentity.MapVote
+	local signature = {}
+	for _, key in state.cfg.order do
+		table.insert(signature, key .. ":" .. tostring(state.cfg.off[key] == true) .. ":" .. tostring(vote.icon(state, key)))
+	end
+	signature = table.concat(signature, "|")
+	if signature == state.prioritySignature then return end
+	state.prioritySignature = signature
+	state.priorityRows = state.priorityRows or {}
+	local rank = 0
+	for index, key in state.cfg.order do
+		local map = state.maps[key]
+		if not map then continue end
+		local row = state.priorityRows[key]
+		if not row then
+			row = vote.priorityRow(state, state.priorityList, map)
+			state.priorityRows[key] = row
+		end
+		local off = state.cfg.off[key] == true
+		if not off then rank += 1 end
+		row.frame.LayoutOrder = index
+		row.rank.Text = off and "·" or tostring(rank)
+		row.image.Image = vote.icon(state, key) or ""
+		row.image.ImageTransparency = off and 0.6 or 0
+		row.label.TextTransparency = off and 0.5 or 0
+		row.up.TextTransparency = index == 1 and 0.7 or 0
+		row.down.TextTransparency = index == #state.cfg.order and 0.7 or 0
+		row.toggle.Text = off and "○" or "●"
+	end
+end
+
+function ServerIdentity.MapVote.resetPriority(state)
+	local order = {}
+	for _, map in state.mapList do table.insert(order, map.key) end
+	state.cfg.order, state.cfg.off = order, {}
+	ServerIdentity.MapVote.renderPriority(state)
+end
+
+function ServerIdentity.MapVote.panel(state)
+	local context, environment = state.context, state.context.environment
+	local window = context.window
+	if not window or not window.Gui then return end
+	local create, vector, dimension = context.create, environment.Vector2, environment.UDim2
+	local viewport = context.workspace.CurrentCamera.ViewportSize
+	local position = state.cfg.pos
+	local x, y = math.floor(viewport.X / 2 - 336 * (window.OverlayScale or 1) / 2), 96
+	if type(position) == "table" and tonumber(position.x) and tonumber(position.y) and position.x >= 0 and position.y >= 0
+		and position.x < viewport.X - 40 and position.y < viewport.Y - 40 then x, y = position.x, position.y end
+	local panel = create("Frame", {Name = "skidafVotePanel", Position = dimension.fromOffset(x, y), Size = dimension.fromOffset(336, 134),
+		BackgroundTransparency = 1, BorderSizePixel = 0, Visible = false, ZIndex = 6}, window.Gui)
+	local body = create("CanvasGroup", {Name = "Body", Size = dimension.fromScale(1, 1), BackgroundTransparency = UbunLuaU.Transparent and math.clamp((UbunLuaU.Transparency or 0) * 0.6, 0, 0.95) or 0,
+		BackgroundColor3 = environment.Color3.fromRGB(27, 30, 37), GroupTransparency = 1, BorderSizePixel = 0, ZIndex = 6}, panel)
+	context.corner(body, 12)
+	local scale = create("UIScale", {Scale = window.OverlayScale or 1}, panel)
+	local function clampPosition()
+		if not panel.Parent or panel.AbsoluteSize.X <= 0 or panel.AbsoluteSize.Y <= 0 then return end
+		local size, current = context.workspace.CurrentCamera.ViewportSize, panel.Position
+		local px = math.clamp(current.X.Offset, 4, math.max(4, size.X - panel.AbsoluteSize.X - 4))
+		local py = math.clamp(current.Y.Offset, 4, math.max(4, size.Y - panel.AbsoluteSize.Y - 4))
+		if px ~= current.X.Offset or py ~= current.Y.Offset then panel.Position = dimension.fromOffset(px, py) end
+	end
+	pcall(function()
+		window:OnScreenScale(function(value)
+			if not panel.Parent then return false end
+			scale.Scale = value
+			environment.task.defer(clampPosition)
+		end)
+	end)
+	context.connect(panel:GetPropertyChangedSignal("Visible"), function()
+		if panel.Visible then environment.task.defer(clampPosition) end
+	end)
+	local header = create("Frame", {Name = "Head", BackgroundTransparency = 1, Size = dimension.new(1, 0, 0, 36),
+		ZIndex = 7, Active = true}, body)
+	create("TextLabel", {Text = context.translation.tr("Map Vote"), BackgroundTransparency = 1,
+		Size = dimension.new(1, -175, 0, 15), Position = dimension.fromOffset(10, 4), TextSize = 14,
+		Font = voteFont("Bold"), TextColor3 = environment.Color3.new(1, 1, 1),
+		TextXAlignment = environment.Enum.TextXAlignment.Left, ZIndex = 8}, header)
+	local status = create("TextLabel", {Name = "Status", Text = "", BackgroundTransparency = 1,
+		Size = dimension.new(1, -175, 0, 12), Position = dimension.fromOffset(10, 19), TextSize = 11,
+		Font = voteFont("Regular"), TextColor3 = environment.Color3.fromRGB(138, 143, 158),
+		TextXAlignment = environment.Enum.TextXAlignment.Left, ZIndex = 8}, header)
+	local function button(text, xOffset, width, callback)
+		local object = create("TextButton", {Text = text, AnchorPoint = vector.new(1, 0), Position = dimension.new(1, xOffset, 0, 7),
+			Size = dimension.fromOffset(width, 22), Font = voteFont("Bold"), TextSize = 11,
+			BackgroundColor3 = environment.Color3.fromRGB(34, 37, 45), TextColor3 = environment.Color3.new(1, 1, 1),
+			BorderSizePixel = 0, ZIndex = 9}, body)
+		context.corner(object, 8)
+		context.connect(object.MouseButton1Click, callback)
+		return object
+	end
+	local stop = button(context.translation.tr("Stop"), -88, 46, function() state.stop = true end)
+	button("−", -60, 20, function() ServerIdentity.MapVote.changeCount(state, -1) end)
+	button("+", -10, 20, function() ServerIdentity.MapVote.changeCount(state, 1) end)
+	local count = create("TextLabel", {BackgroundTransparency = 1, AnchorPoint = vector.new(1, 0), Position = dimension.new(1, -30, 0, 7),
+		Size = dimension.fromOffset(30, 22), Text = tostring(state.cfg.count), Font = voteFont("Bold"), TextSize = 11,
+		TextColor3 = environment.Color3.new(1, 1, 1), ZIndex = 9}, body)
+	local rows, rowFrame = ServerIdentity.MapVote.rows(state, body, true)
+	rowFrame.Position = dimension.fromOffset(10, 40)
+	state.panel, state.panelBody, state.panelRows, state.panelStatus, state.panelStop, state.panelCount = panel, body, rows, status, stop, count
+	state.panelShowing = false
+	local drag
+	context.connect(header.InputBegan, function(input)
+		local kind = input.UserInputType
+		if kind ~= environment.Enum.UserInputType.MouseButton1 and kind ~= environment.Enum.UserInputType.Touch then return end
+		drag = {input = input, origin = input.Position, position = panel.Position}
+		local connection
+		connection = input.Changed:Connect(function()
+			if input.UserInputState ~= environment.Enum.UserInputState.End then return end
+			drag = nil
+			connection:Disconnect()
+			state.cfg.pos = {x = panel.Position.X.Offset, y = panel.Position.Y.Offset}
+		end)
+	end)
+	context.connect(context.inputService.InputChanged, function(input)
+		if not drag then return end
+		if input.UserInputType ~= environment.Enum.UserInputType.MouseMovement and input ~= drag.input then return end
+		local delta = input.Position - drag.origin
+		local size = context.workspace.CurrentCamera.ViewportSize
+		local px = math.clamp(drag.position.X.Offset + delta.X, 4, math.max(4, size.X - panel.AbsoluteSize.X - 4))
+		local py = math.clamp(drag.position.Y.Offset + delta.Y, 4, math.max(4, size.Y - panel.AbsoluteSize.Y - 4))
+		panel.Position = dimension.fromOffset(px, py)
+	end)
+	if context.applyHooks then table.insert(context.applyHooks, function()
+		local saved = state.cfg.pos
+		if type(saved) ~= "table" or not tonumber(saved.x) or not tonumber(saved.y) then return end
+		local size = context.workspace.CurrentCamera.ViewportSize
+		panel.Position = dimension.fromOffset(math.clamp(tonumber(saved.x), 0, math.max(0, size.X - 40)),
+			math.clamp(tonumber(saved.y), 0, math.max(0, size.Y - 40)))
+	end) end
+end
+
+function ServerIdentity.MapVote.panelVisibility(state, visible)
+	if not state.panel or state.panelShowing == visible then return end
+	state.panelShowing = visible
+	local context, environment = state.context, state.context.environment
+	if visible then state.panel.Visible = true end
+	local duration = visible and 0.28 or 0.22
+	pcall(function()
+		context.tweenService:Create(state.panelBody, environment.TweenInfo.new(duration), {GroupTransparency = visible and 0 or 1}):Play()
+	end)
+	if visible then return end
+	environment.task.delay(0.24, function()
+		if not state.panelShowing then pcall(function() state.panel.Visible = false end) end
+	end)
+end
+
+function ServerIdentity.MapVote.changeCount(state, direction)
+	local count = math.floor(tonumber(state.cfg.count) or 10)
+	local step = (count > 10 or count == 10 and direction > 0) and 5 or 1
+	state.cfg.count = math.clamp(count + direction * step, 1, 100)
+	if state.countSlider then state.countSlider.Set(state.cfg.count) end
+end
+
+function ServerIdentity.MapVote.controls(state)
+	local context, vote = state.context, ServerIdentity.MapVote
+	local section = context.section
+	section:Group({Title = "Map Vote", Side = "Left"})
+	state.rows = vote.rows(state, section:Container(), false)
+	state.countSlider = section:Slider({Text = "Votes to add", Min = 1, Max = 100, Default = state.cfg.count, Decimals = 0,
+		Callback = function(value) state.cfg.count = math.clamp(math.floor(tonumber(value) or 10), 1, 100) end})
+	section:Button({Text = "Dupe Votes", Callback = function() vote.start(state, state.sel or 1) end})
+	section:Button({Text = "Stop", Callback = function() state.stop = true end})
+	state.statusLabel = section:Note({Text = "Waiting for vote"})
+	section:Toggle({Text = "Vote Panel", Default = state.cfg.panel ~= false, Callback = function(value) state.cfg.panel = not not value end})
+	section:Toggle({Text = "Silent Respawn", Default = state.cfg.silent ~= false, Callback = function(value) state.cfg.silent = not not value end})
+	section:Group({Title = "Auto Dupe", Side = "Right"})
+	section:Toggle({Text = "Auto Dupe", Default = state.cfg.auto == true, Callback = function(value)
+		state.cfg.auto = not not value
+		if value then context.environment.task.defer(vote.autoStart, state) end
+	end})
+	section:Toggle({Text = "Farm Priority", Default = state.cfg.farmSort == true, Callback = function(value)
+		state.cfg.farmSort = not not value
+		if value then pcall(vote.sortFarm, state, rawget(context.environment.getgenv(), "__skidafMapFarm")) end
+		vote.renderPriority(state)
+	end})
+	section:Toggle({Text = "Explore Maps", Default = state.cfg.explore == true, Callback = function(value)
+		state.cfg.explore = not not value
+		if state.cfg.farmSort then pcall(vote.sortFarm, state, rawget(context.environment.getgenv(), "__skidafMapFarm")) end
+		vote.renderPriority(state)
+	end})
+	section:Dropdown({Text = "Other maps", Default = state.cfg.fallback, Options = {
+		{code = "skip", label = "Don't dupe"}, {code = "leading", label = "Dupe most voted"}, {code = "first", label = "Dupe first map"}},
+		Callback = function(value) state.cfg.fallback = value end})
+	section:Header("Map Priority", "Right")
+	local container = section:Container()
+	if container then
+		local environment = context.environment
+		state.priorityList = context.create("Frame", {Name = "PrioList", BackgroundTransparency = 1,
+			Size = environment.UDim2.new(1, 0, 0, 0), AutomaticSize = environment.Enum.AutomaticSize.Y}, container)
+		context.create("UIListLayout", {Padding = environment.UDim.new(0, 3), SortOrder = environment.Enum.SortOrder.LayoutOrder}, state.priorityList)
+		vote.renderPriority(state)
+	end
+	section:Button({Text = "Reset Priority", Callback = function() vote.resetPriority(state) end})
+end
+
+function ServerIdentity.MapVote.install(context)
+	local vote = ServerIdentity.MapVote
+	local state = vote.create(context)
+	state.iconFor = function(name) return vote.icon(state, vote.key(name)) end
+	state.isKey = function(key) return state.maps[key] ~= nil end
+	state.sortFarm = function()
+		vote.sortFarm(state, rawget(context.environment.getgenv(), "__skidafMapFarm"))
+		vote.renderPriority(state)
+	end
+	context.environment.getgenv().__skidafVoteDbg = state
+	pcall(vote.panel, state)
+	context.environment.task.spawn(function()
+		local lastObservation = -math.huge
+		local pads, active = {}, false
+		while not state.closed and context.isAlive() do
+			pcall(function()
+				local now = context.environment.os.clock()
+				if now - lastObservation >= 0.25 then
+					pads, active = vote.observe(state)
+					vote.renderPriority(state)
+					lastObservation = now
+				end
+				vote.renderRows(state, state.rows, pads)
+				local status = vote.status(state, active)
+				if state.statusLabel then state.statusLabel.Text = status end
+				if state.panel then
+					vote.panelVisibility(state, state.cfg.panel ~= false and (active or state.busy))
+					if state._panelStatus ~= status or state._panelCount ~= tostring(state.cfg.count) or state._panelBusy ~= state.busy then
+						state._panelStatus, state._panelCount, state._panelBusy = status, tostring(state.cfg.count), state.busy
+						state.panelStatus.Text, state.panelCount.Text = status, tostring(state.cfg.count)
+						state.panelStop.Visible = state.busy
+					end
+					vote.renderRows(state, state.panelRows, pads)
+				end
+			end)
+			context.environment.task.wait(0.1)
+		end
+	end)
+	return state, function()
+		state.closed, state.stop = true, true
+		if state.panel then state.panel:Destroy() end
+	end
+end
+
+local function MapVoteControls(context, state)
+	local vote = ServerIdentity.MapVote
+	state.rows = {}
+	local rows = stats(voteTab, "Live", {"Status", "Choice 1", "Choice 2", "Choice 3"})
+	local owner = section(voteTab, "Map Vote")
+	slider(owner, "VoteCount", "Votes to add", 1, 100, state.cfg.count, 0, "", function(value)
+		state.cfg.count = clamp(floor(tonumberFn(value) or 10), 1, 100)
+	end)
+	button(owner, "Dupe Votes", nil, function() vote.start(state, state.sel or 1) end)
+	button(owner, "Stop", nil, function() state.stop = true end)
+	toggle(owner, "VotePanel", "Vote Panel", nil, state.cfg.panel ~= false, function(value) state.cfg.panel = not not value end)
+	toggle(owner, "VoteSilent", "Silent Respawn", nil, state.cfg.silent ~= false, function(value) state.cfg.silent = not not value end)
+	local auto = section(voteTab, "Auto Dupe")
+	toggle(auto, "VoteAuto", "Auto Dupe", nil, state.cfg.auto == true, function(value)
+		state.cfg.auto = not not value
+		if value then taskDefer(vote.autoStart, state) end
+	end)
+	toggle(auto, "FarmPriority", "Farm Priority", nil, state.cfg.farmSort == true, function(value)
+		state.cfg.farmSort = not not value
+		if value then pcallFn(vote.sortFarm, state, rawget(getgenv(), "__skidafMapFarm")) end
+	end)
+	toggle(auto, "ExploreMaps", "Explore Maps", nil, state.cfg.explore == true, function(value)
+		state.cfg.explore = not not value
+		if state.cfg.farmSort then pcallFn(vote.sortFarm, state, rawget(getgenv(), "__skidafMapFarm")) end
+	end)
+	dropdown(auto, "OtherMaps", "Other maps", {
+		{code = "skip", label = "Don't dupe"},
+		{code = "leading", label = "Dupe most voted"},
+		{code = "first", label = "Dupe first map"},
+	}, state.cfg.fallback, function(value) state.cfg.fallback = value end)
+	local prio = section(voteTab, "Map Priority")
+	local prioRows = {}
+	local savedVote, saveTick = "", 0
+	local function ensurePrio(key)
+		local existing = prioRows[key]
+		if existing then return existing end
+		local map = state.maps[key]
+		if not map then return nil end
+		local entry = {}
+		entry.label = prio:AddLabel(map.name)
+		local group = prio:AddButtonGroup({Buttons = {
+			{Title = "↑", Callback = function()
+				local order = state.cfg.order
+				local index = table.find(order, key)
+				local target = index and index - 1
+				if not target or target < 1 then return end
+				order[index], order[target] = order[target], order[index]
+			end},
+			{Title = "↓", Callback = function()
+				local order = state.cfg.order
+				local index = table.find(order, key)
+				local target = index and index + 1
+				if not target or target > #order then return end
+				order[index], order[target] = order[target], order[index]
+			end},
+			{Title = state.cfg.off[key] == true and "Enable" or "Disable", Callback = function()
+				state.cfg.off[key] = state.cfg.off[key] ~= true and true or nil
+			end},
+		}})
+		entry.toggleButton = group.Buttons and group.Buttons[3] or nil
+		prioRows[key] = entry
+		return entry
+	end
+	local function refreshPrio()
+		local rank = 0
+		for index, key in ipairs(state.cfg.order) do
+			local map = state.maps[key]
+			if map then
+				local entry = ensurePrio(key)
+				local off = state.cfg.off[key] == true
+				if not off then rank += 1 end
+				if entry then
+					entry.label:SetText((off and "· " or tostringFn(rank) .. ". ") .. map.name .. (off and " (off)" or ""))
+					if entry.toggleButton and entry.toggleButton.SetTitle then
+						pcallFn(function() entry.toggleButton:SetTitle(off and "Enable" or "Disable") end)
+					end
+				end
+			end
+		end
+	end
+	button(prio, "Reset Priority", nil, function() vote.resetPriority(state) end)
+	task.spawn(function()
+		while context.isAlive() do
+			task.wait(0.4)
+			pcallFn(function()
+				local pads, active = vote.snapshot(state)
+				setRow(rows.Status, vote.status(state, active))
+				for index = 1, 3 do
+					local pad = pads[index]
+					local choice = pad and pad.active and ((pad.name ~= "" and pad.name or "Waiting for vote")
+						.. (pad.mode ~= "" and " · " .. pad.mode or "") .. " · " .. tostringFn(pad.votes) .. " votes"
+						.. (state.sel == index and " ●" or "")) or "-"
+					setRow(rows["Choice " .. index], choice)
+				end
+				refreshPrio()
+				saveTick += 1
+				if saveTick >= 8 then
+					saveTick = 0
+					local encoded = http:JSONEncode(state.cfg)
+				if encoded ~= savedVote then savedVote = encoded; saveSettings() end
+				end
+			end)
+		end
+	end)
+	refreshPrio()
+end
+
+local CoinAura = {}
+
+function CoinAura.install(context, farmState)
+	local environment = context.environment
+	local touchFn = type(environment.firetouchinterest) == "function" and environment.firetouchinterest or nil
+	local state = {on = context.configuration.farm.coinAura == true,
+		radius = tonumberFn(context.configuration.farm.coinAuraRadius) or 5}
+	taskSpawn(function()
+		while context.isAlive() do
+			taskWait(0.1)
+			if not state.on then continue end
+			pcallFn(function()
+				local character = context.player.Character
+				local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+				local root = character and character:FindFirstChild("HumanoidRootPart")
+				if not root or not humanoid or humanoid.Health <= 0 then return end
+				local radiusSq = state.radius * state.radius
+				local origin = root.Position
+				for _, container in FarmState.containers(context, farmState, clock()) do
+					if not container.Parent then continue end
+					for _, coin in container:GetChildren() do
+						if not coin:IsA("BasePart") then continue end
+						local dx = coin.Position.X - origin.X
+						local dy = coin.Position.Y - origin.Y
+						local dz = coin.Position.Z - origin.Z
+						if dx * dx + dy * dy + dz * dz > radiusSq then continue end
+						if not FarmState.validCoin(context, farmState, coin) then continue end
+						if touchFn then
+							pcallFn(function() touchFn(root, coin, 0); touchFn(root, coin, 1) end)
+						else
+							FarmMotion.touch(context, character, coin)
+						end
+					end
+				end
+			end)
+		end
+	end)
+	return state
+end
+
+function CoinAura.controls(context, state)
+	local settings = context.configuration.farm
+	local owner = section(coinTab, "Coin Aura")
+	toggle(owner, "CoinAura", "Coin Aura", "Collects coins within radius around you.", state.on, function(value)
+		state.on = not not value
+		store(settings, "coinAura", state.on)
+	end)
+	slider(owner, "CoinAuraRadius", "Aura Radius", 5, 60, state.radius, 0, " studs", function(value)
+		state.radius = value
+		store(settings, "coinAuraRadius", value)
+	end)
+end
+
 local farmState, _, farmApi, stopFarm = FarmRuntime.install(context)
+coinTab:AddGUI()
+coinTab:AddDivider()
 FarmRuntime.controls(context, farmApi)
 local eventFarm, stopEventFarm = EventFarm.install(context)
 EventFarm.controls(context, eventFarm)
@@ -3408,6 +4540,22 @@ local boxes, stopBoxes = BoxFarm.install(context)
 BoxFarm.controls(context, boxes)
 context.window = Window
 local _, stopWebhook = FarmRuntime.Webhook.install(context)
+
+local voteGui = Instance.new("ScreenGui")
+voteGui.Name = voteRandomName()
+voteGui.ResetOnSpawn = false
+if not pcallFn(function() voteGui.Parent = game:GetService("CoreGui") end) then
+	voteGui.Parent = players.LocalPlayer:WaitForChild("PlayerGui")
+end
+local voteContext = table.clone(context)
+voteContext.window = {Gui = voteGui, OverlayScale = 1}
+voteContext.inputService = game:GetService("UserInputService")
+voteContext.tweenService = game:GetService("TweenService")
+voteContext.applyHooks = {}
+local voteState, stopMapVote = ServerIdentity.MapVote.install(voteContext)
+MapVoteControls(voteContext, voteState)
+local coinAura = CoinAura.install(context, farmState)
+CoinAura.controls(context, coinAura)
 
 Window:AddSettingsTab({Title = "Configurations"})
 UbunLuaU:LoadAutoload()
@@ -3420,6 +4568,8 @@ UbunLuaU:OnUnload(function()
 	pcallFn(stopRoleFarm)
 	pcallFn(stopBoxes)
 	pcallFn(stopWebhook)
+	pcallFn(stopMapVote)
+	pcallFn(function() voteGui:Destroy() end)
 	for _, connection in ipairs(connections) do
 		pcallFn(function() connection:Disconnect() end)
 	end
