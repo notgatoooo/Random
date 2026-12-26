@@ -11,6 +11,7 @@ local Window = UbunLuaU:CreateWindow({
 	Size = UDim2.fromOffset(620, 480),
 	Theme = "Ubuntu Dark",
 	Accent = Color3.fromRGB(229, 73, 99),
+	Icon = 13305259544,
 	ToggleKey = Enum.KeyCode.RightControl,
 	Folder = "skidaf",
 	PlayerInfo = true,
@@ -55,7 +56,7 @@ local alive = true
 
 local defaults = {
 	farm = {method = "Under Map", speed = 21, fastSpeed = 24, tpSpeed = 25, tpDelay = 3,
-		rejoin = false, zShoot = false, zKill = false, zFling = false, coinAura = false, coinAuraRadius = 5},
+		rejoin = false, zShoot = false, zKill = false, zFling = false, coinAura = false, coinAuraRadius = 5, antiAfk = false},
 	boxes = {},
 }
 
@@ -400,12 +401,12 @@ local context = {
 	isAlive = function() return alive and not UbunLuaU.Unloaded end,
 }
 
-local coinTab = Window:AddTab({Title = "Coin"})
-local eventTab = Window:AddTab({Title = "Event"})
-local roleTab = Window:AddTab({Title = "Role"})
-local boxTab = Window:AddTab({Title = "Boxes"})
-local webhookTab = Window:AddTab({Title = "Webhook"})
-local voteTab = Window:AddTab({Title = "Map Vote"})
+local coinTab = Window:AddTab({Title = "Coin", Icon = 134478231016808})
+local eventTab = Window:AddTab({Title = "Event", Icon = 81031924133483})
+local roleTab = Window:AddTab({Title = "Role", Icon = 96227408879666})
+local boxTab = Window:AddTab({Title = "Boxes", Icon = 5430510661})
+local webhookTab = Window:AddTab({Title = "Webhook", Icon = 113227027460609})
+local voteTab = Window:AddTab({Title = "Map Vote", Icon = 7004723981})
 
 local AimTarget = {}
 
@@ -4528,6 +4529,41 @@ function CoinAura.controls(context, state)
 	end)
 end
 
+local AntiAFK = {}
+
+function AntiAFK.install(context)
+	local environment = context.environment
+	local state = {on = context.configuration.farm.antiAfk == true}
+	local virtualUser
+	pcallFn(function() virtualUser = game:GetService("VirtualUser") end)
+	local function poke()
+		if not virtualUser then return end
+		pcallFn(function()
+			virtualUser:CaptureController()
+			virtualUser:ClickButton2(Vector2.new())
+		end)
+	end
+	context.connect(context.player.Idled, function()
+		if state.on then poke() end
+	end)
+	taskSpawn(function()
+		while context.isAlive() do
+			taskWait(55)
+			if state.on then poke() end
+		end
+	end)
+	return state
+end
+
+function AntiAFK.controls(context, state)
+	local settings = context.configuration.farm
+	local owner = section(coinTab, "Anti AFK")
+	toggle(owner, "AntiAFK", "Disable AFK Kick", "Prevents the 20 minute AFK kick.", state.on, function(value)
+		state.on = not not value
+		store(settings, "antiAfk", state.on)
+	end)
+end
+
 local farmState, _, farmApi, stopFarm = FarmRuntime.install(context)
 coinTab:AddGUI()
 coinTab:AddDivider()
@@ -4556,8 +4592,10 @@ local voteState, stopMapVote = ServerIdentity.MapVote.install(voteContext)
 MapVoteControls(voteContext, voteState)
 local coinAura = CoinAura.install(context, farmState)
 CoinAura.controls(context, coinAura)
+local antiAfk = AntiAFK.install(context)
+AntiAFK.controls(context, antiAfk)
 
-Window:AddSettingsTab({Title = "Configurations"})
+Window:AddSettingsTab({Title = "Configurations", Icon = 9405931578})
 UbunLuaU:LoadAutoload()
 
 UbunLuaU:OnUnload(function()
