@@ -1,7 +1,7 @@
 local LIBRARY_URL = "https://raw.githubusercontent.com/notgatoooo/Ubun-LuaU/refs/heads/main/src/library.lua"
 
 local singleton = rawget(getgenv(), "__skidafAutoFarmStandalone")
-if singleton then return singleton end
+if singleton and singleton.window and not singleton.window.Destroyed then return singleton end
 
 local UbunLuaU = loadstring(game:HttpGet(LIBRARY_URL))()
 
@@ -53,6 +53,184 @@ local getFpsCap = type(env.getfpscap) == "function" and env.getfpscap or nil
 local settingsFile = "skidaf_config.json"
 local connections = {}
 local alive = true
+
+local I18N = {active = false, pt = {
+	["EXP Farm"] = "Farm de EXP",
+	["Farm Speed"] = "Velocidade (Farm)",
+	["Fast Speed"] = "Velocidade (Rápido)",
+	["Teleport Speed"] = "Velocidade (Teleporte)",
+	["Teleport Delay"] = "Intervalo do Teleporte",
+	["Innocent Win Farm"] = "Farm de Vitórias (Inocente)",
+	["Murderer Kill Farm"] = "Farm de Abates (Assassino)",
+	["Sheriff Win Farm"] = "Farm de Vitórias (Xerife)",
+	["Zombies: fling gun holders after reset"] = "Zumbis: arremessar quem tem arma após renascer",
+	["Coin"] = "Moeda",
+	["Event"] = "Evento",
+	["Role"] = "Função",
+	["Boxes"] = "Caixas",
+	["Map Vote"] = "Votação de Mapa",
+	["Configurations"] = "Configurações",
+	["Stats"] = "Estatísticas",
+	["Wins"] = "Vitórias",
+	["Kills"] = "Abates",
+	["Level"] = "Nível",
+	["Prestige"] = "Prestígio",
+	["Role Farm"] = "Farm de Função",
+	["Auto Prestige"] = "Auto Prestígio",
+	["Opened"] = "Abertas",
+	["Balance"] = "Saldo",
+	["Last Drop"] = "Último Drop",
+	["Box"] = "Caixa",
+	["Pay With"] = "Pagar Com",
+	["Open Delay"] = "Intervalo de Abertura",
+	["Show Animation"] = "Mostrar Animação",
+	["Auto Open"] = "Abrir Automático",
+	["Open Once"] = "Abrir Uma Vez",
+	["Off"] = "Desligado",
+	["Not enough"] = "Saldo insuficiente",
+	["Opening"] = "Abrindo",
+	["Christmas 2026"] = "Natal 2026",
+	["Event Stats"] = "Estatísticas do Evento",
+	["Snow Tokens"] = "Moedas de Neves",
+	["Minty Key"] = "Chave de Menta",
+	["Pass Tier"] = "Nível do Passe",
+	["Gifts Given"] = "Presentes Dados",
+	["Highlight Snow Tokens"] = "Destacar Moedas de Neves",
+	["Open Christmas Event"] = "Abrir Evento de Natal",
+	["Open Inventory"] = "Abrir Inventário",
+	["Christmas Visuals"] = "Visuais de Natal",
+	["Spawn All Christmas 2026 Items"] = "Gerar Todos os Itens de Natal 2026",
+	["Spawn Sugar Bundle"] = "Gerar Pacote de Açúcar",
+	["Spawn Peppermint Craft Set"] = "Gerar Conjunto Peppermint",
+	["Spawn Leaderboard Trophies (8)"] = "Gerar Troféus do Ranking (8)",
+	["Spawn Cookiegun + Chroma"] = "Gerar Cookiegun + Chroma",
+	["Preview Christmas Box '26 (Lollipop)"] = "Prévia da Caixa de Natal '26 (Pirulito)",
+	["Restore Local Event Items"] = "Restaurar Itens Locais do Evento",
+	["Spawned %s Christmas 2026 items (local)"] = "%s itens de Natal 2026 gerados (local)",
+	["Sugar Bundle spawned (local)"] = "Pacote de Açúcar gerado (local)",
+	["Peppermint Craft Set spawned (local)"] = "Conjunto Peppermint gerado (local)",
+	["Spawned %s trophies (local)"] = "%s troféus gerados (local)",
+	["Cookiegun set spawned (local)"] = "Conjunto Cookiegun gerado (local)",
+	["Local Christmas items restored"] = "Itens de Natal locais restaurados",
+	["Session"] = "Sessão",
+	["Coins / day"] = "Moedas / dia",
+	["Bag"] = "Bolsa",
+	["Auto Farm"] = "Farm Automático",
+	["Collects coins automatically while active."] = "Coleta moedas automaticamente enquanto ativo.",
+	["Auto Farm Configurations"] = "Configurações do Farm Automático",
+	["Farm Method"] = "Método de Farm",
+	["Under Map"] = "Sob o Mapa",
+	["Teleport"] = "Teleporte",
+	["Fast"] = "Rápido",
+	["Coin Filter"] = "Filtro de Moedas",
+	["All Coins"] = "Todas as Moedas",
+	["Regular Coins"] = "Moedas Comuns",
+	["Auto Rejoin on Kick"] = "Reentrar ao ser Expulso",
+	["Auto Fling Murderer when Done"] = "Flingar Assasino quando Bolsa tiver Cheia",
+	["Piercer Bullet when Blocked"] = "Bala Perfurante se Bloqueado",
+	["Silent aim bullet spawns past walls at the murderer."] = "A bala de silent aim surge além das paredes, no assassino.",
+	["Disable 3D Rendering when Farming"] = "Desativar Renderização 3D no Farm",
+	["Cap FPS when Farming"] = "Limitar FPS no Farm",
+	["FPS Cap"] = "Limite de FPS",
+	["Pick Up Gun"] = "Pegar Arma",
+	["Auto Shoot Murderer on full bag (Sheriff)"] = "Atirar no Assassino Quando a bolsa estiver Cheia (Xerife)",
+	["Auto-Respawn on full bag"] = "Renascer Quando a bolsa estiver Cheia",
+	["Avoid Murderer"] = "Evitar Assassino",
+	["Kill all on full bag (murder role)"] = "Matar Todos Quando a bolsa estiver Cheia (assassino)",
+	["Zombies: shoot as Survivor"] = "Zumbis: atirar como Sobrevivente",
+	["Zombies: Kill All as Zombie"] = "Zumbis: matar todos como Zumbi",
+	["Waiting"] = "Aguardando",
+	["Farming"] = "Farmando",
+	["Spectating"] = "Assistindo",
+	["Full bag"] = "Bolsa cheia",
+	["Innocent"] = "Inocente",
+	["Murderer"] = "Assassino",
+	["Sheriff"] = "Xerife",
+	["Hero"] = "Herói",
+	["Shooting"] = "Atirando",
+	["Killing"] = "Matando",
+	["Flinging"] = "Arremessando",
+	["Picking Gun"] = "Pegando Arma",
+	["Surviving"] = "Sobrevivendo",
+	["Webhook URL"] = "URL do Webhook",
+	["Send Farm Stats"] = "Enviar Estatísticas",
+	["Every"] = "A cada",
+	["Disconnect Alert"] = "Alerta de Desconexão",
+	["Send Test"] = "Enviar Teste",
+	["Invalid webhook URL"] = "URL de webhook inválida",
+	["Sent"] = "Enviado",
+	["Send failed: %s"] = "Falha no envio: %s",
+	["Auto Farm error"] = "Erro no Farm Automático",
+	["🎒 Session"] = "🎒 Sessão",
+	["📈 Per hour"] = "📈 Por hora",
+	["🆕 Since last report"] = "🆕 Desde o último relatório",
+	["🪙 Coins"] = "🪙 Moedas",
+	["🏆 All-time farmed"] = "🏆 Total farmado",
+	["⭐ Level"] = "⭐ Nível",
+	["⏱ Runtime"] = "⏱ Tempo ativo",
+	["❄️ Snow Tokens"] = "❄️ Moedas de Neves",
+	["🍬 Candies"] = "🍬 Doces",
+	["🔑 Minty Keys"] = "🔑 Chaves de Menta",
+	["🔑 Event Keys"] = "🔑 Chaves do Evento",
+	["Webhook Connected"] = "Webhook Conectado",
+	["Auto Farm Report"] = "Relatório do Farm Automático",
+	["Disconnected"] = "Desconectado",
+	["Connection lost"] = "Conexão perdida",
+	["**Player** `%s`\n**Server** `%s`"] = "**Jogador** `%s`\n**Servidor** `%s`",
+	["**Reason** "] = "**Motivo** ",
+	["Votes to add"] = "Votos a adicionar",
+	["Dupe Votes"] = "Duplicar Votos",
+	["Stop"] = "Parar",
+	["Waiting for vote"] = "Aguardando votação",
+	["Vote Panel"] = "Painel de Votação",
+	["Silent Respawn"] = "Renascimento Silencioso",
+	["Auto Dupe"] = "Duplicação Automática",
+	["Farm Priority"] = "Prioridade de Farm",
+	["Explore Maps"] = "Explorar Mapas",
+	["Other maps"] = "Outros mapas",
+	["Don't dupe"] = "Não duplicar",
+	["Dupe most voted"] = "Duplicar o mais votado",
+	["Dupe first map"] = "Duplicar o primeiro mapa",
+	["Reset Priority"] = "Redefinir Prioridade",
+	["Map Priority"] = "Prioridade de Mapas",
+	["Enable"] = "Ativar",
+	["Disable"] = "Desativar",
+	[" (off)"] = " (desativado)",
+	["Live"] = "Ao Vivo",
+	["Choice 1"] = "Opção 1",
+	["Choice 2"] = "Opção 2",
+	["Choice 3"] = "Opção 3",
+	["Voting"] = "Votando",
+	["Voting ended"] = "Votação encerrada",
+	["Stopped"] = "Parado",
+	["No character"] = "Sem personagem",
+	["Vote not counted"] = "Voto não contado",
+	["Respawning"] = "Renascendo",
+	["Done"] = "Concluído",
+	["Error"] = "Erro",
+	["Coin Aura"] = "Aura de Moedas",
+	["Collects coins within radius around you."] = "Coleta moedas num raio ao seu redor.",
+	["Aura Radius"] = "Raio da Aura",
+	["Disable AFK Kick"] = "Desativar Expulsão AFK",
+	["Prevents the 20 minute AFK kick."] = "Evita a expulsão por 20 minutos de inatividade.",
+}}
+
+function I18N.tr(text)
+	return I18N.active and I18N.pt[text] or text
+end
+
+pcall(function()
+	local forced = getgenv().__skidafLang
+	if forced then
+		I18N.active = forced == "pt"
+		return
+	end
+	local localization = game:GetService("LocalizationService")
+	local ok, region = pcall(function()
+		return localization:GetCountryRegionForPlayerAsync(game:GetService("Players").LocalPlayer)
+	end)
+	I18N.active = (ok and region == "BR") or string.sub(string.lower(localization.RobloxLocaleId), 1, 2) == "pt"
+end)
 
 local defaults = {
 	farm = {method = "Under Map", speed = 21, fastSpeed = 24, tpSpeed = 25, tpDelay = 3,
@@ -173,7 +351,7 @@ end
 
 local function notify(title, kind)
 	UbunLuaU:Notify({
-		Title = title,
+		Title = I18N.tr(title),
 		Type = kind == "error" and "Error" or kind == "success" and "Success" or kind == "warning" and "Warning" or "Info",
 		Duration = 3,
 	})
@@ -184,29 +362,29 @@ local function escape(value)
 end
 
 local function section(tab, title, description)
-	return tab:AddSection(title, {Description = description})
+	return tab:AddSection(I18N.tr(title), {Description = description and I18N.tr(description)})
 end
 
 local function stats(tab, title, names)
 	local owner = section(tab, title)
 	local rows = {}
 	for _, name in ipairs(names) do
-		local row = owner:AddLabel("<b>" .. name .. ":</b> -")
-		row._name = name
+		local row = owner:AddLabel("<b>" .. I18N.tr(name) .. ":</b> -")
+		row._name = I18N.tr(name)
 		rows[name] = row
 	end
 	return rows
 end
 
 local function setRow(row, value)
-	local text = "<b>" .. row._name .. ":</b> " .. escape(value)
+	local text = "<b>" .. row._name .. ":</b> " .. escape(I18N.tr(tostring(value)))
 	if row._last ~= text then row._last = text; row:SetText(text) end
 end
 
 local function toggle(owner, flag, title, description, default, callback)
 	return owner:AddToggle("AF_" .. flag, {
-		Title = title,
-		Description = description,
+		Title = I18N.tr(title),
+		Description = description and I18N.tr(description),
 		Default = default == true,
 		Callback = callback,
 	})
@@ -214,7 +392,7 @@ end
 
 local function slider(owner, flag, title, minimum, maximum, default, decimals, suffix, callback)
 	return owner:AddSlider("AF_" .. flag, {
-		Title = title,
+		Title = I18N.tr(title),
 		Min = minimum,
 		Max = maximum,
 		Default = default,
@@ -227,15 +405,15 @@ end
 local function dropdown(owner, flag, title, options, default, callback)
 	local labels, codes = {}, {}
 	for index, option in ipairs(options) do
-		labels[index] = option.label
-		codes[option.label] = option.code
+		labels[index] = I18N.tr(option.label)
+		codes[labels[index]] = option.code
 	end
 	local selected = labels[1]
 	for _, option in ipairs(options) do
-		if option.code == default then selected = option.label; break end
+		if option.code == default then selected = I18N.tr(option.label); break end
 	end
 	return owner:AddDropdown("AF_" .. flag, {
-		Title = title,
+		Title = I18N.tr(title),
 		Values = labels,
 		Default = selected,
 		Callback = function(label) callback(codes[label]) end,
@@ -244,8 +422,8 @@ end
 
 local function button(owner, title, description, callback, style)
 	return owner:AddButton({
-		Title = title,
-		Description = description,
+		Title = I18N.tr(title),
+		Description = description and I18N.tr(description),
 		Style = style,
 		Callback = callback,
 	})
@@ -383,7 +561,7 @@ local roles = RoleData.create({environment = env, storage = storage, players = p
 local context = {
 	environment = env,
 	configuration = settings,
-	translation = {tr = function(text) return text end},
+	translation = {tr = I18N.tr},
 	workspace = workspace,
 	players = players,
 	player = players.LocalPlayer,
@@ -402,12 +580,12 @@ local context = {
 	isAlive = function() return alive and not UbunLuaU.Unloaded end,
 }
 
-local coinTab = Window:AddTab({Title = "Coin", Icon = 134478231016808})
-local eventTab = Window:AddTab({Title = "Event", Icon = 81031924133483})
-local roleTab = Window:AddTab({Title = "Role", Icon = 96227408879666})
-local boxTab = Window:AddTab({Title = "Boxes", Icon = 5430510661})
-local webhookTab = Window:AddTab({Title = "Webhook", Icon = 113227027460609})
-local voteTab = Window:AddTab({Title = "Map Vote", Icon = 7004723981})
+local coinTab = Window:AddTab({Title = I18N.tr("Coin"), Icon = 134478231016808})
+local eventTab = Window:AddTab({Title = I18N.tr("Event"), Icon = 81031924133483})
+local roleTab = Window:AddTab({Title = I18N.tr("Role"), Icon = 96227408879666})
+local boxTab = Window:AddTab({Title = I18N.tr("Boxes"), Icon = 5430510661})
+local webhookTab = Window:AddTab({Title = I18N.tr("Webhook"), Icon = 113227027460609})
+local voteTab = Window:AddTab({Title = I18N.tr("Map Vote"), Icon = 7004723981})
 
 local AimTarget = {}
 
@@ -422,6 +600,23 @@ function AimTarget.murderer(context, roles)
 		local humanoid = character and character:FindFirstChildOfClass("Humanoid")
 		if humanoid and humanoid.Health > 0 and character:FindFirstChild("HumanoidRootPart") then return player, character end
 	end
+	for _, player in context.players:GetPlayers() do
+		if player == context.player then continue end
+		local character = player.Character
+		local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+		if not humanoid or humanoid.Health <= 0 or not character:FindFirstChild("HumanoidRootPart") then continue end
+		local knife = character:FindFirstChild("Knife")
+		if not knife then
+			for _, tool in ipairs(character:GetChildren()) do
+				if tool:IsA("Tool") and tool.Name:lower():find("knife", 1, true) then knife = tool; break end
+			end
+		end
+		if not knife then
+			local backpack = player:FindFirstChildOfClass("Backpack")
+			knife = backpack and backpack:FindFirstChild("Knife")
+		end
+		if knife then return player, character end
+	end
 	return nil
 end
 
@@ -434,6 +629,17 @@ function SheriffRuntime.gun(context)
 	local backpack = context.player:FindFirstChild("Backpack")
 	return backpack and backpack:FindFirstChild("Gun") or nil
 end
+
+local sharedFarmApi
+local sharedMotion
+local sharedMapFarm
+local sharedVoteDbg
+local sharedWebhook
+local sharedFlingDown
+local sharedFlingPersist
+local sharedAimState
+local sharedRoleFarmHold
+local flingFlags = {manual = false, touch = false, invisPause = 0, last = "", log = {}}
 
 local FarmState = {}
 local FARM_ROLES = {Zombie = true, Survivor = true, Vampire = true, Hunter = true, Villager = true, Freezer = true, Runner = true}
@@ -520,6 +726,8 @@ function FarmState.isFull(context, state, now)
 	local any, all = false, true
 	for _, full in state.full do any = true; if not full then all = false end end
 	if any and all then return true end
+	local bagged = state.collected[state.lastKind] or 0
+	if type(bagged) == "number" and state.maxBag and bagged >= state.maxBag then return true end
 	if now - state.coinsStarted < 2 then return false end
 	if not state.bag or not state.bag.Parent or now - state.bagAt > 2 then
 		state.bagAt = now
@@ -564,7 +772,7 @@ function FarmState.containers(context, state, now)
 end
 
 function FarmState.canFarm(context, state, roles)
-	if globals.__skidafRoleFarmHold or type(roles) ~= "table" then return false end
+	if sharedRoleFarmHold or type(roles) ~= "table" then return false end
 	local role = roles[context.player.Name]
 	if not role or not role.Role then return false end
 	if role.Dead ~= true and role.Killed ~= true then return true end
@@ -613,7 +821,7 @@ end
 function FarmMotion.touch(context, character, coin)
 	local environment = context.environment
 	if type(environment.firetouchinterest) ~= "function" or not character or not coin or not coin.Parent then return end
-	if globals.__skidafInvis and globals.__skidafInvis.active then globals.__skidafInvisPause = clock() + 0.35 end
+	if globals.__skidafInvis and globals.__skidafInvis.active then flingFlags.invisPause = clock() + 0.35 end
 	for _, part in FarmMotion.parts(character) do
 		pcallFn(function() environment.firetouchinterest(part, coin, 0); environment.firetouchinterest(part, coin, 1) end)
 	end
@@ -1209,7 +1417,7 @@ function FarmRuntime.MapFarm.create(context)
 	farm.ckey = function(name, map)
 		local key = farm.key(name)
 		if type(farm.alias[key]) == "string" then return farm.alias[key] end
-		local vote = rawgetFn(globals, "__skidafVoteDbg")
+		local vote = sharedVoteDbg
 		if not vote or type(vote.isKey) ~= "function" or vote.isKey(key) then return key end
 		local guess = farm.guess(key, vote.isKey)
 		if guess then farm.merge(key, guess); return guess end
@@ -1234,7 +1442,7 @@ function FarmRuntime.MapFarm.create(context)
 		return nil
 	end
 	farm.at = function()
-		local motion = rawgetFn(globals, "__skidafFarmUF")
+		local motion = sharedMotion
 		local teleport = motion and motion.tp
 		if teleport and teleport.touchC and teleport.touchC.Parent and clock() - (teleport.touchT or 0) < 1.5 then
 			return teleport.touchC.Position
@@ -1318,7 +1526,7 @@ end
 
 function FarmRuntime.MapFarm.install(context, active)
 	local farm, environment = FarmRuntime.MapFarm.create(context), context.environment
-	globals.__skidafMapFarm = farm
+	sharedMapFarm = farm
 	taskSpawn(function()
 		local saved = clock()
 		while active() do
@@ -1359,7 +1567,7 @@ end
 
 function FarmRuntime.zombieFling(context, state, motion, duel, root, now)
 	local environment, globals = context.environment, globals
-	local fling = rawgetFn(globals, "__skidafFlingPersist")
+	local fling = sharedFlingPersist
 	if state.flinging or tickNow() - (state.lastFling or 0) < 1 or type(fling) ~= "function" then return end
 	motion.zfs = motion.zfs or {}
 	local best, lowest
@@ -1444,10 +1652,10 @@ function FarmRuntime.trackMurderer(context, motion, character, now)
 		while #samples > 0 and now - samples[1].t > 0.6 do remove(samples, 1) end
 		if #samples > 48 then remove(samples, 1) end
 	end
-	local aimState = rawgetFn(globals, "__skidafAutoFarmAim")
+	local aimState = sharedAimState
 	if not aimState then
 		aimState = {on = false, bypass = false, target = nil}
-		globals.__skidafAutoFarmAim = aimState
+		sharedAimState = aimState
 	end
 	aimState.on, aimState.target, aimState.untilT = true, character, now + 0.5
 	aimState.context, aimState.motion = context, motion
@@ -1507,7 +1715,7 @@ function FarmRuntime.aimShot(context, motion, character)
 		local hit = context.workspace:Raycast(origin, direction, params)
 		if hit and hit.Instance ~= character and not hit.Instance:IsDescendantOf(character) then blocked = true end
 	end)
-	local api = rawgetFn(globals, "__skidafFarmAPI")
+	local api = sharedFarmApi
 	local piercer = not api or type(api.getPiercer) ~= "function" or api.getPiercer() ~= false
 	if blocked and piercer then
 		local unit = direction.Unit
@@ -1522,7 +1730,7 @@ function FarmRuntime.fireAim(context, motion, character, remote)
 	if motion.aimPendingTarget == character and now - (motion.aimPendingT or 0) < 0.45 then return true end
 	local origin, endpoint = FarmRuntime.aimShot(context, motion, character)
 	if not origin then return false end
-	local aimState = rawgetFn(globals, "__skidafAutoFarmAim")
+	local aimState = sharedAimState
 	if aimState then aimState.bypass = true end
 	local sent = pcallFn(function()
 		remote:FireServer(context.environment.CFrame.new(origin, endpoint), context.environment.CFrame.new(endpoint))
@@ -1536,10 +1744,10 @@ function FarmRuntime.fireAim(context, motion, character, remote)
 end
 
 function FarmRuntime.installAimHook(context, motion)
-	local aimState = rawgetFn(globals, "__skidafAutoFarmAim")
+	local aimState = sharedAimState
 	if not aimState then
 		aimState = {on = false, bypass = false, target = nil}
-		globals.__skidafAutoFarmAim = aimState
+		sharedAimState = aimState
 	end
 	aimState.context, aimState.motion = context, motion
 	if aimState.hooked or aimState.failed then return aimState.hooked == true end
@@ -1644,7 +1852,6 @@ end
 function FarmRuntime.installRejoin(context, api)
 	local environment, globals = context.environment, globals
 	local state = {busy = false, tries = 0}
-	globals.__skidafRejoin = state
 	state.key = function()
 		local key = rawgetFn(globals, "script_key")
 		if type(key) ~= "string" or key == "" then key = rawgetFn(environment._G or {}, "script_key") end
@@ -1662,7 +1869,7 @@ function FarmRuntime.installRejoin(context, api)
 	end
 	state.onKick = function(message)
 		pcallFn(function()
-			local webhook = rawgetFn(globals, "__skidafFarmWebhook")
+			local webhook = sharedWebhook
 			if type(webhook) == "table" and type(webhook.onKick) == "function" then taskSpawn(webhook.onKick, message) end
 		end)
 		if state.busy or context.configuration.farm.rejoin == false or not api.getEnabled() then return end
@@ -1798,6 +2005,298 @@ function FarmRuntime.applyPerformance(context, state, active)
 	end
 end
 
+local FlingFeature = {}
+
+function FlingFeature.down(context, state, target, duration, options)
+	options = options or {}
+	if state.busy then return false, "busy" end
+	if not target or not target.Parent then return false, "no-target" end
+	local targetHumanoid = target:FindFirstChildOfClass("Humanoid")
+	local targetRoot = target:FindFirstChild("HumanoidRootPart") or target:FindFirstChild("Head")
+	if not targetHumanoid or not targetRoot or targetHumanoid.Health <= 0 then return false, "dead" end
+	local character = context.player.Character
+	local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+	local root = character and character:FindFirstChild("HumanoidRootPart")
+	if not humanoid or not root or humanoid.Health <= 0 then return false, "me" end
+	local environment, workspace, run = context.environment, context.workspace, context.runService
+	local vector, frame, globals = environment.Vector3, environment.CFrame, environment.getgenv()
+	local now = environment.os.clock
+	state.busy = true
+	duration = tonumber(duration) or 0.8
+	flingFlags.manual, flingFlags.touch = true, true
+	flingFlags.invisPause = now() + duration + 1.5
+	if state.fpdh == nil then state.fpdh = workspace.FallenPartsDestroyHeight end
+	local home, camera = options.home or root.CFrame, workspace.CurrentCamera
+	local subject, seated, platform = camera and camera.CameraSubject, true, false
+	pcall(function() seated = humanoid:GetStateEnabled(environment.Enum.HumanoidStateType.Seated) end)
+	pcall(function() platform = humanoid.PlatformStand end)
+	pcall(function() workspace.FallenPartsDestroyHeight = 0 / 0 end)
+	pcall(function() humanoid:SetStateEnabled(environment.Enum.HumanoidStateType.Seated, false) end)
+	if options.cam ~= false then pcall(function() if camera then camera.CameraSubject = targetHumanoid end end) end
+	local parts = {}
+	pcall(function()
+		for _, part in target:GetDescendants() do if part:IsA("BasePart") then table.insert(parts, {part, part.CanCollide}) end end
+	end)
+	local function disableCollision()
+		for _, entry in parts do
+			local part = entry[1]
+			if part.Parent and part.CanCollide then pcall(function() part.CanCollide = false end) end
+		end
+	end
+	disableCollision()
+	local downward, startY = tonumber(rawget(globals, "__skidafFlingDownV")) or 120000, targetRoot.Position.Y
+	local aim = rawget(globals, "__skidafAimX")
+	local pingOk, ping = pcall(function() return context.player:GetNetworkPing() end)
+	local lead = tonumber(rawget(globals, "__skidafFlingLead")) or math.clamp((aim and tonumber(aim.L) or 0.16)
+		+ (pingOk and tonumber(ping) or 0.08) * 2 + 0.05, 0.15, 0.6)
+	local speeds = {1.4, 0.5, 2.3, 0.9}
+	local moveOk, moving = pcall(function() return targetHumanoid.MoveDirection.Magnitude * targetHumanoid.WalkSpeed end)
+	local velocity, spoofCount = targetRoot.AssemblyLinearVelocity, 0
+	if velocity.Magnitude > 1500 then velocity, spoofCount = vector.zero, 1 end
+	local initialSpeed = vector.new(velocity.X, 0, velocity.Z).Magnitude
+	if moveOk and moving > 2 or initialSpeed > 3 or spoofCount > 0 then duration = math.max(duration, 1.2) end
+	local targetPlayer = context.players:GetPlayerFromCharacter(target)
+	local userId = targetPlayer and targetPlayer.UserId
+	state.leadMem = state.leadMem or {}
+	local multiplier = 1
+	local positions, candidates, offsets = {}, {}, {0, 0.3, 0.55, 0.8}
+	local started, frames, done, result, minimumVelocity, minimumY = now(), 0, false, "timeout", 0, startY
+	local lastTarget, teleported, lastSelf, firstPosition, filtered, filteredAt = targetRoot.Position, false, nil, nil, nil, nil
+	local predicted, predictedAt, teleportAt = nil, nil, nil
+	local params = environment.RaycastParams.new()
+	params.FilterType, params.FilterDescendantsInstances = environment.Enum.RaycastFilterType.Exclude, {character, target}
+	pcall(function() params.RespectCanCollide = true end)
+	local stepped = run.Stepped:Connect(function()
+		if done then return end
+		pcall(function() root.AssemblyLinearVelocity, root.AssemblyAngularVelocity = vector.zero, vector.zero end)
+		disableCollision()
+	end)
+	local heartbeat = run.Heartbeat:Connect(function()
+		if done then return end
+		frames += 1
+		if not target.Parent or not targetRoot.Parent or targetHumanoid.Health <= 0 then done, result = true, "gone"; return end
+		if not root.Parent or humanoid.Health <= 0 then done, result = true, "me"; return end
+		local position, actualVelocity, time = targetRoot.Position, targetRoot.AssemblyLinearVelocity, now()
+		if actualVelocity.Magnitude > 1500 then spoofCount += 1 end
+		local observed
+		if (position - lastTarget).Magnitude > 60 then
+			if spoofCount == 0 then done, result = true, "tp-target"; return end
+			teleportAt = teleportAt or time
+			if time - teleportAt > 0.35 then
+				if position.Y < startY - 25 then done, result = true, "down"; return end
+				if (position - lastTarget).Magnitude > 300 then done, result = true, "tp-target"; return end
+				lastTarget, teleportAt, observed = position, nil, position
+			end
+			if not observed then observed = lastTarget end
+		end
+		if not observed then lastTarget, teleportAt, observed = position, nil, position end
+		table.insert(positions, {time, observed})
+		while #positions > 2 and time - positions[1][1] > 0.25 do table.remove(positions, 1) end
+		local measured = actualVelocity
+		if spoofCount > 0 then
+			local elapsed = time - positions[1][1]
+			measured = elapsed > 0.06 and (observed - positions[1][2]) / elapsed or vector.zero
+		end
+		if lastSelf and (root.Position - lastSelf).Magnitude > 30 then done, result, teleported = true, "tp-me", true; return end
+		minimumVelocity, minimumY = math.min(minimumVelocity, measured.Y), math.min(minimumY, observed.Y)
+		if observed.Y < startY - 25 then done, result = true, "down"; return end
+		if measured.Y < -250 then done, result = true, "falling"; return end
+		if now() - started > duration then done = true; return end
+		if firstPosition and (root.Position - firstPosition).Magnitude > 60 and (observed - firstPosition).Magnitude > 55 then done, result = true, "far"; return end
+		local horizontal = vector.new(measured.X, 0, measured.Z)
+		local movementOk, direction, speed = pcall(function() return targetHumanoid.MoveDirection, targetHumanoid.WalkSpeed end)
+		local movement = horizontal
+		if movementOk and direction and direction.Magnitude > 0.1 then
+			local desired = vector.new(direction.X, 0, direction.Z).Unit * math.clamp(tonumber(speed) or 16, 0, 60)
+			movement = horizontal.Magnitude > 40 and horizontal or desired:Lerp(horizontal, 0.25)
+		end
+		local movingNow = movement.Magnitude > 2
+		local timeNow, targetPosition, height = now(), observed, nil
+		if movingNow then
+			if filtered and filteredAt then
+				local limit = 30 * math.clamp(timeNow - filteredAt, 1 / 240, 0.05)
+				local delta = vector.new(observed.X - filtered.X, 0, observed.Z - filtered.Z)
+				if delta.Magnitude > limit then delta = delta.Unit * limit end
+				filtered = vector.new(filtered.X + delta.X, observed.Y, filtered.Z + delta.Z)
+			end
+			if not filtered then filtered = observed end
+			local cycle = frames % 8
+			multiplier = offsets[cycle % 4 + 1]
+			local delta = movement * multiplier
+			if delta.Magnitude > 25 then delta = delta.Unit * 25 end
+			if delta.Magnitude > 0.1 then
+				local ok, hit = pcall(function() return workspace:Raycast(filtered, delta, params) end)
+				if ok and hit then delta = delta.Unit * math.max(0, hit.Distance - 1.5) end
+			end
+			table.insert(candidates, {timeNow, multiplier})
+			while #candidates > 0 and timeNow - candidates[1][1] > 1.2 do table.remove(candidates, 1) end
+			targetPosition, height = filtered + delta, cycle < 4 and 1.4 or -0.6
+		end
+		if not movingNow then height = speeds[frames % #speeds + 1] end
+		pcall(function()
+			humanoid.PlatformStand = true
+			local position = vector.new(targetPosition.X, math.max(targetPosition.Y, startY - 3) + height, targetPosition.Z)
+			if predicted and predictedAt and not movingNow then
+				local limit = (tonumber(rawget(globals, "__skidafFlingMaxSpeed")) or 20) * math.clamp(timeNow - predictedAt, 1 / 240, 0.05)
+				local delta = vector.new(position.X - predicted.X, 0, position.Z - predicted.Z)
+				if delta.Magnitude > limit then
+					local reduced = predicted + delta.Unit * limit
+					position = vector.new(reduced.X, position.Y, reduced.Z)
+				end
+			end
+			local grounded = workspace:Raycast(position, vector.new(0, -15, 0), params) ~= nil
+			if not grounded then
+				local fallback = vector.new(lastTarget.X, math.max(lastTarget.Y, startY - 3) + height, lastTarget.Z)
+				if (movingNow or not predicted or vector.new(fallback.X - predicted.X, 0, fallback.Z - predicted.Z).Magnitude
+					<= (tonumber(rawget(globals, "__skidafFlingMaxSpeed")) or 20) * 0.05)
+					and workspace:Raycast(fallback, vector.new(0, -15, 0), params) then position, grounded = fallback, true end
+			end
+			if movingNow then
+				local direction = movement.Unit
+				root.CFrame = frame.lookAt(position, position + vector.new(-direction.Z, 0, direction.X))
+			end
+			if not movingNow then root.CFrame = frame.new(position) end
+			root.AssemblyAngularVelocity = vector.zero
+			if grounded and movingNow then
+				root.AssemblyLinearVelocity = vector.new(movement.X, -downward, movement.Z)
+				local spin = tonumber(rawget(globals, "__skidafFlingSpin")) or 60000
+				root.AssemblyAngularVelocity = vector.new(spin, spin, spin)
+			end
+			if grounded and not movingNow then root.AssemblyLinearVelocity = vector.new(0, -downward, 0) end
+			if not grounded then root.AssemblyLinearVelocity = vector.zero end
+			lastSelf, predicted, predictedAt, filteredAt = root.Position, position, timeNow, timeNow
+			firstPosition = firstPosition or position
+		end)
+	end)
+	while not done and now() - started < duration + 0.5 do run.Heartbeat:Wait() end
+	done = true
+	pcall(function() heartbeat:Disconnect() end)
+	pcall(function() stepped:Disconnect() end)
+	local function ground(position)
+		local ok, hit = pcall(function()
+			local filter = environment.RaycastParams.new()
+			filter.FilterType, filter.FilterDescendantsInstances = environment.Enum.RaycastFilterType.Exclude, {character, target}
+			return workspace:Raycast(position + vector.new(0, 2, 0), vector.new(0, -90, 0), filter) ~= nil
+		end)
+		return ok and hit
+	end
+	local ok, position = pcall(function() return root.Position end)
+	local restore = not teleported and not (ok and (position - home.Position).Magnitude > 35 and ground(position))
+		and (ground(home.Position) or not (ok and ground(position)))
+	local restoreAt, stable = now(), 0
+	while restore and now() - restoreAt < 1.5 do
+		if not root.Parent then break end
+		pcall(function() root.AssemblyLinearVelocity, root.AssemblyAngularVelocity, root.CFrame = vector.zero, vector.zero, home end)
+		run.Heartbeat:Wait()
+		local valid, distance = pcall(function() return (root.Position - home.Position).Magnitude end)
+		if valid and distance > 20 then break end
+		stable = valid and distance < 3 and stable + 1 or 0
+		if stable >= 3 then break end
+	end
+	pcall(function() root.AssemblyLinearVelocity, root.AssemblyAngularVelocity = vector.zero, vector.zero end)
+	pcall(function() humanoid.PlatformStand = platform end)
+	pcall(function() if humanoid.Health > 0 then humanoid:ChangeState(environment.Enum.HumanoidStateType.GettingUp) end end)
+	pcall(function() humanoid:SetStateEnabled(environment.Enum.HumanoidStateType.Seated, seated) end)
+	pcall(function() if camera and subject then camera.CameraSubject = subject end end)
+	for _, entry in parts do
+		if entry[1].Parent and entry[1].CanCollide ~= entry[2] then pcall(function() entry[1].CanCollide = entry[2] end) end
+	end
+	if state.fpdh ~= nil then
+		local height = state.fpdh
+		state.fpdh = nil
+		pcall(function() workspace.FallenPartsDestroyHeight = height end)
+	end
+	flingFlags.invisPause = now() + 0.2
+	if userId and (result == "down" or result == "falling") and initialSpeed > 3 then
+		local best, distance = nil, math.huge
+		for index = #candidates, 1, -1 do
+			local difference = math.abs(candidates[index][1] - (now() - lead))
+			if difference < distance then best, distance = candidates[index][2], difference end
+		end
+		if best then state.leadMem[userId] = best end
+	end
+	flingFlags.last = string.format("down res=%s frames=%d dy=%.1f vmin=%.0f V=%d", result, frames, minimumY - startY, minimumVelocity, downward)
+	flingFlags.log = type(flingFlags.log) == "table" and flingFlags.log or {}
+	table.insert(flingFlags.log, string.format("%s %s spd=%.0f lead=%.2f mult=%.2f mem=%s res=%s fr=%d t=%.2f dy=%.1f vmin=%.0f spoof=%d",
+		environment.os.date("%H:%M:%S"), tostring(target.Name), initialSpeed, lead, multiplier, tostring(userId and state.leadMem[userId]),
+		result, frames, now() - started, minimumY - startY, minimumVelocity, spoofCount))
+	while #flingFlags.log > 10 do table.remove(flingFlags.log, 1) end
+	flingFlags.manual, flingFlags.touch, state.busy = false, false, false
+	return result == "down" or result == "falling" or result == "gone", result
+end
+
+function FlingFeature.persist(context, state, player, options)
+	options = type(options) == "table" and options or {}
+	if not player or player == context.player or not player.Parent then return false, "bad" end
+	local character = player.Character
+	local root = character and character:FindFirstChild("HumanoidRootPart")
+	if not root then return false, "no-target" end
+	state.token += 1
+	local token, startY, duration, started = state.token, root.Position.Y, tonumber(options.time) or 10, context.environment.os.clock()
+	local environment, globals = context.environment, context.environment.getgenv()
+	local result, attempts, low = "timeout", 0, nil
+	state.target = player
+	local function validTarget()
+		local current = player.Character
+		local humanoid = current and current:FindFirstChildOfClass("Humanoid")
+		local currentRoot = current and current:FindFirstChild("HumanoidRootPart")
+		if not player.Parent or not current or not humanoid or not currentRoot or humanoid.Health <= 0 or current ~= character then return nil, "gone" end
+		local roles = context.roles()
+		local role = roles and roles[player.Name]
+		if type(role) == "table" and (role.Dead == true or role.Killed == true) then return nil, "dead" end
+		if currentRoot.Position.Y < startY - 25 then
+			low = low or environment.os.clock()
+			if environment.os.clock() - low >= 0.25 then return nil, "down" end
+		end
+		if currentRoot.Position.Y >= startY - 25 then low = nil end
+		return current
+	end
+	while environment.os.clock() - started < duration do
+		if token ~= state.token then result = "cancel"; break end
+		if not context.isAlive() then result = "unload"; break end
+		if type(options.stop) == "function" then
+			local ok, stop = pcall(options.stop)
+			if ok and stop then result = "stop"; break end
+		end
+		local target, reason = validTarget()
+		if not target then result = reason; break end
+		local own = context.player.Character
+		local humanoid = own and own:FindFirstChildOfClass("Humanoid")
+		if not humanoid or humanoid.Health <= 0 then result = "me"; break end
+		if state.active or state.busy then environment.task.wait(0.05); continue end
+		attempts, state.active, flingFlags.manual = attempts + 1, true, true
+		local ok, error = pcall(FlingFeature.down, context, state, target, tonumber(options.dur) or 0.8)
+		if not ok then flingFlags.last = "down err " .. tostring(error) end
+		flingFlags.manual, flingFlags.touch, state.active = false, false, false
+		local finished = environment.os.clock()
+		while environment.os.clock() - finished < 0.3 do
+			environment.task.wait(0.05)
+			if not validTarget() then break end
+		end
+	end
+	if token == state.token then state.target = nil end
+	flingFlags.log = type(flingFlags.log) == "table" and flingFlags.log or {}
+	table.insert(flingFlags.log, string.format("%s persist %s tries=%d t=%.1f res=%s",
+		environment.os.date("%H:%M:%S"), player.Name, attempts, environment.os.clock() - started, result))
+	while #flingFlags.log > 10 do table.remove(flingFlags.log, 1) end
+	return result == "gone" or result == "dead" or result == "down", result
+end
+
+function FlingFeature.player(context, state, player)
+	if state.active or state.busy or not player or player == context.player or not player.Parent then return end
+	local character = player.Character
+	local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+	if not humanoid or humanoid.Health <= 0 then return end
+	state.active, flingFlags.manual = true, true
+	context.environment.task.spawn(function()
+		local ok, error = pcall(FlingFeature.down, context, state, character, 0.8)
+		local globals = context.environment.getgenv()
+		if not ok then flingFlags.last = "down err " .. tostring(error) end
+		flingFlags.manual, flingFlags.touch, state.active = false, false, false
+	end)
+end
+
+
 function FarmRuntime.tick(context, state, motion, runtime, delta)
 	local environment, globals = context.environment, context.environment.getgenv()
 	local now, tickTime = environment.os.clock(), environment.tick()
@@ -1830,14 +2329,14 @@ function FarmRuntime.tick(context, state, motion, runtime, delta)
 	end
 	if not state.enabled or not state.round or not alive or state.active then motion.cfLost = nil end
 	if not state.enabled or not state.round or not state.active or not alive or not root or state.flinging then
-		if state.enabled and not state.flinging and not globals.__skidafManualFling and not globals.__skidafTouchFlinging and not globals.__skidafRoleFarmHold and root and humanoid then
+		if state.enabled and not state.flinging and not flingFlags.manual and not flingFlags.touch and not sharedRoleFarmHold and root and humanoid then
 			FarmRuntime.holdIdle(context, state, motion, character, root, humanoid, now, delta)
 		elseif motion.phase ~= "idle" then
 			FarmMotion.reset(context, motion, character)
 		end
 		return
 	end
-	if globals.__skidafManualFling or globals.__skidafTouchFlinging then
+	if flingFlags.manual or flingFlags.touch then
 		if motion.phase ~= "idle" then FarmMotion.reset(context, motion, character) end
 		return
 	end
@@ -1884,9 +2383,10 @@ function FarmRuntime.tick(context, state, motion, runtime, delta)
 		local role = ok and type(roles) == "table" and roles[context.player.Name]
 		local isMurderer = role and role.Role and tostring(role.Role):lower():find("murder") ~= nil
 		if isMurderer and state.killAura then
-			pcall(FarmRuntime.killAll, context)
+			if now - (motion.killAllT or 0) >= 0.15 then motion.killAllT = now; pcall(FarmRuntime.killAll, context) end
 			handled = true
 		end
+		local behindActive = false
 		if not handled and state.shootOnFull and SheriffRuntime.gun(context) and murderer then
 			local _, skidafTarget = AimTarget.murderer(context, roles)
 			if skidafTarget ~= motion.shootTarget or now - (motion.shootSeen or 0) > 1 then
@@ -1919,14 +2419,13 @@ function FarmRuntime.tick(context, state, motion, runtime, delta)
 					local skidafShoot = context.environment.getgenv().__skidafShotMurder
 					if type(skidafShoot) == "function" then pcall(skidafShoot) else pcall(FarmRuntime.shoot, context, motion, skidafTarget) end
 				end
-				motion.phase, handled = "full", true
-				return
+				motion.phase, handled, behindActive = "full", true, true
 			end
 		end
-		if not handled and state.flingMurderDone and not state.flinging and now - (state.lastDoneFling or 0) > 6 then
+		if (not handled or behindActive) and state.flingMurderDone and not state.flinging and now - (state.lastDoneFling or 0) > 6 then
 			local flingPlayer, flingCharacter = AimTarget.murderer(context, roles)
 			local flingGlobals = context.environment.getgenv()
-			local down, persist = flingGlobals.__skidafFlingDown, flingGlobals.__skidafFlingPersist
+			local down, persist = sharedFlingDown, sharedFlingPersist
 			if flingCharacter and type(down) == "function" then
 				state.lastDoneFling, state.flinging = now, true
 				environment.task.spawn(function()
@@ -1945,6 +2444,7 @@ function FarmRuntime.tick(context, state, motion, runtime, delta)
 				handled = true
 			end
 		end
+		if behindActive then return end
 		if not handled and state.respawnOnFull and not state.forcedFull and not state.respawnPending and tickTime - (state.lastRespawn or 0) > 3 then
 			state.respawnPending = true
 			environment.task.delay(0.4, function()
@@ -2042,7 +2542,7 @@ function FarmRuntime.install(context)
 	globals.SKIDAF_FARM_MM2_HEARTBEAT = true
 	local state, motion = FarmState.create(context), FarmMotion.create()
 	motion.ctRestore = function() FarmMotion.restoreTouch(motion) end
-	globals.__skidafFarmUF = motion
+	sharedMotion = motion
 	local api = {}
 	api.setEnabled = function(value) FarmRuntime.setEnabled(context, state, motion, value) end
 	api.getEnabled = function() return state.enabled end
@@ -2071,7 +2571,11 @@ function FarmRuntime.install(context)
 		if not state.active then return "spectating" end
 		return FarmState.isFull(context, state, environment.tick()) and "full" or "farming"
 	end
-	globals.__skidafFarmAPI = api
+	sharedFarmApi = api
+	local flingState = {busy = false, active = false, token = 0, target = nil}
+	sharedFlingDown = function(target, duration, options) return FlingFeature.down(context, flingState, target, duration, options) end
+	sharedFlingPersist = function(player, options) return FlingFeature.persist(context, flingState, player, options) end
+	local function active() return globals.SKIDAF_FARM_MM2_HEARTBEAT and globals.SKIDAF_FARM_MM2_VERSION == generation and context.isAlive() end
 	environment.task.spawn(function()
 		pcall(function()
 			local remotes = context.storage:WaitForChild("Remotes", 15)
@@ -2084,7 +2588,6 @@ function FarmRuntime.install(context)
 		end)
 	end)
 	FarmRuntime.installRejoin(context, api)
-	local function active() return globals.SKIDAF_FARM_MM2_HEARTBEAT and globals.SKIDAF_FARM_MM2_VERSION == generation and context.isAlive() end
 	local mapFarm = FarmRuntime.MapFarm.install(context, active)
 	local runtime = {roundAt = 0, gunAt = 0}
 	context.connect(context.runService.Heartbeat, function()
@@ -2099,7 +2602,7 @@ function FarmRuntime.install(context)
 			local ok, message = pcall(FarmRuntime.tick, context, state, motion, runtime, 1 / 60)
 			if not ok then
 				motion.err = tostring(message); FarmMotion.reset(context, motion, context.player.Character)
-				if motion.errShown ~= motion.err then motion.errShown = motion.err; pcall(function() UbunLuaU:Notify({Title = "Auto Farm error", Content = motion.err, Type = "Error", Duration = 5}) end) end
+				if motion.errShown ~= motion.err then motion.errShown = motion.err; pcall(function() UbunLuaU:Notify({Title = I18N.tr("Auto Farm error"), Content = motion.err, Type = "Error", Duration = 5}) end) end
 				runtime.acc = 0; break
 			end
 		end
@@ -2109,7 +2612,7 @@ function FarmRuntime.install(context)
 			local ok, message = pcall(FarmRuntime.tick, context, state, motion, runtime, math.max(elapsed, 1 / 240))
 			if not ok then
 				motion.err = tostring(message); FarmMotion.reset(context, motion, context.player.Character)
-				if motion.errShown ~= motion.err then motion.errShown = motion.err; pcall(function() UbunLuaU:Notify({Title = "Auto Farm error", Content = motion.err, Type = "Error", Duration = 5}) end) end
+				if motion.errShown ~= motion.err then motion.errShown = motion.err; pcall(function() UbunLuaU:Notify({Title = I18N.tr("Auto Farm error"), Content = motion.err, Type = "Error", Duration = 5}) end) end
 				runtime.acc = 0
 			end
 		end
@@ -2325,7 +2828,7 @@ end
 
 function FarmRuntime.Webhook.embed(state, kind, reason)
 	local context, environment = state.context, state.context.environment
-	local api = globals.__skidafFarmAPI
+	local api = sharedFarmApi
 	local icons = FarmRuntime.Webhook.getIcons(state)
 	local session = api and api.getSession and api.getSession() or 0
 	local rate = api and api.getRate and api.getRate() or 0
@@ -2334,27 +2837,27 @@ function FarmRuntime.Webhook.embed(state, kind, reason)
 	local profile = FarmRuntime.Webhook.profile(state)
 	local number = FarmRuntime.Webhook.number
 	local fields = {
-		{name = "🎒 Session", value = "**+" .. number(session) .. "**", inline = true},
-		{name = "📈 Per hour", value = "~" .. number(rate * 60), inline = true},
-		{name = "🆕 Since last report", value = "+" .. number(math.max(session - (state.lastSess or 0), 0)), inline = true},
+		{name = I18N.tr("🎒 Session"), value = "**+" .. number(session) .. "**", inline = true},
+		{name = I18N.tr("📈 Per hour"), value = "~" .. number(rate * 60), inline = true},
+		{name = I18N.tr("🆕 Since last report"), value = "+" .. number(math.max(session - (state.lastSess or 0), 0)), inline = true},
 	}
-	if profile.eventAmount ~= nil then insert(fields, {name = profile.eventLabel or "❄️ Snow Tokens", value = number(profile.eventAmount), inline = true}) end
-	if profile.eventKeys ~= nil then insert(fields, {name = profile.eventKeyLabel or "🔑 Minty Keys", value = number(profile.eventKeys), inline = true}) end
-	if profile.coins then insert(fields, {name = "🪙 Coins", value = number(profile.coins), inline = true}) end
-	insert(fields, {name = "🏆 All-time farmed", value = number(total), inline = true})
+	if profile.eventAmount ~= nil then insert(fields, {name = I18N.tr(profile.eventLabel or "❄️ Snow Tokens"), value = number(profile.eventAmount), inline = true}) end
+	if profile.eventKeys ~= nil then insert(fields, {name = I18N.tr(profile.eventKeyLabel or "🔑 Minty Keys"), value = number(profile.eventKeys), inline = true}) end
+	if profile.coins then insert(fields, {name = I18N.tr("🪙 Coins"), value = number(profile.coins), inline = true}) end
+	insert(fields, {name = I18N.tr("🏆 All-time farmed"), value = number(total), inline = true})
 	if profile.level then
 		local prestige = FarmRuntime.Webhook.prestiges[profile.prestige or 0] or tostringFn(profile.prestige)
-		insert(fields, {name = "⭐ Level", value = tostringFn(profile.level) .. (prestige ~= "" and " · " .. prestige or ""), inline = true})
+		insert(fields, {name = I18N.tr("⭐ Level"), value = tostringFn(profile.level) .. (prestige ~= "" and " · " .. prestige or ""), inline = true})
 	end
-	insert(fields, {name = "📍 Status", value = FarmRuntime.Webhook.statuses[status] or tostringFn(status), inline = true})
-	insert(fields, {name = "⏱ Runtime", value = FarmRuntime.Webhook.duration(clock() - state.startAt), inline = true})
+	insert(fields, {name = I18N.tr("📍 Status"), value = I18N.tr(FarmRuntime.Webhook.statuses[status] or tostringFn(status)), inline = true})
+	insert(fields, {name = I18N.tr("⏱ Runtime"), value = FarmRuntime.Webhook.duration(clock() - state.startAt), inline = true})
 
-	local title = kind == "test" and "Webhook Connected" or "Auto Farm Report"
+	local title = I18N.tr(kind == "test" and "Webhook Connected" or "Auto Farm Report")
 	local color = profile.eventKind == "christmas" and 5162239 or (profile.eventKind == "halloween" and 16753920 or 16104778)
-	local description = string.format("**Player** `%s`\n**Server** `%s`", context.player.Name, tostringFn(environment.game.JobId):sub(1, 8))
+	local description = string.format(I18N.tr("**Player** `%s`\n**Server** `%s`"), context.player.Name, tostringFn(environment.game.JobId):sub(1, 8))
 	if kind == "kick" then
-		title, color = "Disconnected", 15158332
-		description ..= "\n**Reason** " .. tostringFn(reason or "Connection lost"):sub(1, 300)
+		title, color = I18N.tr("Disconnected"), 15158332
+		description ..= "\n" .. I18N.tr("**Reason** ") .. tostringFn(reason or I18N.tr("Connection lost")):sub(1, 300)
 	end
 	return {author = {name = "Murder Mystery 2 | skidaf", icon_url = icons.mm2}, title = title, description = description, color = color,
 		thumbnail = {url = profile.candies ~= nil and icons.candy or icons.coin}, fields = fields,
@@ -2382,7 +2885,7 @@ function FarmRuntime.Webhook.send(state, kind, reason)
 	if success then
 		state.sent += 1
 		if kind ~= "kick" then
-			local api = globals.__skidafFarmAPI
+			local api = sharedFarmApi
 			state.lastSess = api and api.getSession and api.getSession() or state.lastSess
 		end
 	end
@@ -2403,7 +2906,7 @@ function FarmRuntime.Webhook.step(state)
 	if not state.cfg.on or not FarmRuntime.Webhook.valid(state.cfg.url) then return end
 
 	local environment = state.context.environment
-	local api = globals.__skidafFarmAPI
+	local api = sharedFarmApi
 	local now = clock()
 	if not (api and api.getEnabled and api.getEnabled()) then state.lastSent = now; return end
 	if now - state.lastSent < state.cfg.every * 60 then return end
@@ -2418,8 +2921,7 @@ function FarmRuntime.Webhook.install(context)
 	local state = {context = context, cfg = FarmRuntime.Webhook.load(context), lastSent = now, lastSess = 0, startAt = now, sent = 0, kickAt = 0}
 	state.send = function(kind, reason) return FarmRuntime.Webhook.send(state, kind, reason) end
 	state.onKick = function(reason) FarmRuntime.Webhook.onKick(state, reason) end
-	globals.__skidafFarmWebhook = state
-	globals.__skidafFarmWebhookUI = function(section) FarmRuntime.Webhook.controls(state, section) end
+	sharedWebhook = state
 	taskSpawn(function() FarmRuntime.Webhook.getIcons(state) end)
 	taskSpawn(function()
 		while not state.closed and context.isAlive() do
@@ -2435,7 +2937,7 @@ function FarmRuntime.Webhook.controls(state, requestedSection)
 	local cfg, environment = state.cfg, state.context.environment
 	local owner = section(webhookTab, "Webhook")
 	owner:AddInput("AF_WebhookURL", {
-		Title = "Webhook URL",
+		Title = I18N.tr("Webhook URL"),
 		Placeholder = "https://discord.com/api/webhooks/...",
 		Default = cfg.url,
 		Callback = function(value)
@@ -2464,7 +2966,7 @@ function FarmRuntime.Webhook.controls(state, requestedSection)
 				return
 			end
 			local ok, code = FarmRuntime.Webhook.send(state, "test")
-			notify(ok and "Sent" or ("Send failed: " .. tostringFn(code)), ok and "success" or "error")
+			notify(ok and "Sent" or string.format(I18N.tr("Send failed: %s"), tostringFn(code)), ok and "success" or "error")
 		end)
 	end)
 end
@@ -2476,7 +2978,7 @@ function RoleFarm.hold(context, state, value)
 	if value then state.acted = true end
 	if state.holding == value then return end
 	state.holding = value
-	globals.__skidafRoleFarmHold = value or nil
+	sharedRoleFarmHold = value or nil
 end
 
 function RoleFarm.mine(context)
@@ -2547,8 +3049,9 @@ function RoleFarm.shoot(context, state, roles)
 		pcallFn(aim.fireFor, target, false, false)
 		return true
 	end
-	if type(globals.__skidafShotMurder) == "function" then pcallFn(globals.__skidafShotMurder) end
-	return true
+	if type(globals.__skidafShotMurder) == "function" then pcallFn(globals.__skidafShotMurder); return true end
+	state.roleMotion = state.roleMotion or {}
+	return FarmRuntime.shoot(context, state.roleMotion, target)
 end
 
 function RoleFarm.stabAll(context, roles)
@@ -2642,7 +3145,7 @@ function RoleFarm.expInnocent(context, state, roles)
 	if sheriff and now >= state.flingWait and (state.flung[sheriff] or 0) < 4 then
 		state.flung[sheriff] = (state.flung[sheriff] or 0) + 1
 		state.state = "Flinging"
-		local fling = rawgetFn(globals, "__skidafFlingDown")
+		local fling = sharedFlingDown
 		local ok, result = false, nil
 		if type(fling) == "function" then ok, result = pcallFn(fling, sheriff, 0.8, {home = RoleFarm.lobby(context)}) end
 		state.flingWait = clock() + (ok and result == true and 2.5 or 0.5)
@@ -2723,7 +3226,6 @@ function RoleFarm.install(context)
 	state.gun = function() return RoleFarm.gun(context) end
 	state.shoot = function(roles) return RoleFarm.shoot(context, state, roles) end
 	state.stabAll = function(roles) return RoleFarm.stabAll(context, roles) end
-	globals.__skidafRoleFarm = state
 	taskSpawn(function()
 		while context.isAlive() do
 			taskWait(0.1)
@@ -2740,7 +3242,7 @@ function RoleFarm.install(context)
 		insert(state.conns, context.connect(victory.OnClientEvent, function(_, mode, winner)
 			local sounds = rawgetFn(globals, "__skidafGameSounds")
 			local winners = type(sounds) == "table" and sounds.WIN and sounds.WIN[tostringFn(mode)]
-			if state.acted and winners and winners[tostringFn(winner)] == true then state.wins += 1 end
+			if state.acted and ((winners and winners[tostringFn(winner)] == true) or tostringFn(winner) == context.player.Name) then state.wins += 1 end
 			pcallFn(state.say, "END " .. tostringFn(mode) .. " " .. tostringFn(winner))
 			state.acted = false
 		end))
@@ -2749,7 +3251,7 @@ function RoleFarm.install(context)
 		state.on.inno, state.on.sheriff, state.on.murder, state.on.exp = false, false, false, false
 		RoleFarm.hold(context, state, false)
 		for _, connection in state.conns do pcallFn(function() connection:Disconnect() end) end
-		globals.__skidafRoleFarmUI = nil
+		
 	end
 	return state, stop
 end
@@ -3008,7 +3510,6 @@ function BoxFarm.install(context)
 		local b = BoxFarm.find(context, state, boxId or settings.boxes.id)
 		return BoxFarm.currency(context, state, b)
 	end
-	globals.__skidafBoxes = state
 	taskSpawn(function()
 		while context.isAlive() do
 			if state.on and not state.busy then
@@ -3022,7 +3523,7 @@ function BoxFarm.install(context)
 			taskWait(0.3)
 		end
 	end)
-	return state, function() state.on = false; globals.__skidafBoxUI = nil end
+	return state, function() state.on = false end
 end
 
 function BoxFarm.controls(context, state)
@@ -3292,12 +3793,10 @@ function EventFarm.install(context)
 		end
 	end)
 
-	globals.__skidafEvent = state
 	return state, function()
 		state.esp = false
 		clearHighlights()
 		pcallFn(state.restoreVisuals)
-		globals.__skidafEvent = nil
 	end
 end
 
@@ -3325,7 +3824,7 @@ function EventFarm.controls(context, state)
 				if state.addVisual(item.category, item.id, 1, false) then count += 1 end
 				taskWait()
 			end
-			notify("Spawned " .. tostringFn(count) .. " Christmas 2026 items (local)", "success")
+			notify(string.format(I18N.tr("Spawned %s Christmas 2026 items (local)"), tostringFn(count)), "success")
 		end)
 	end)
 	button(visuals, "Spawn Sugar Bundle", nil, function()
@@ -3345,7 +3844,7 @@ function EventFarm.controls(context, state)
 		for _, item in ipairs(state.catalog) do
 			if item.info and item.info.Rarity == "Unique" and state.addVisual(item.category, item.id, 1, false) then count += 1 end
 		end
-		notify("Spawned " .. tostringFn(count) .. " trophies (local)", "success")
+		notify(string.format(I18N.tr("Spawned %s trophies (local)"), tostringFn(count)), "success")
 	end)
 	button(visuals, "Spawn Cookiegun + Chroma", nil, function()
 		state.addVisual("Weapons", "CookieGun", 1, true)
@@ -3967,7 +4466,7 @@ function ServerIdentity.MapVote.autoStart(state)
 	local pads, active = vote.snapshot(state)
 	if not active then return end
 	state.autoRan = true
-	if state.cfg.farmSort == true then pcall(vote.sortFarm, state, rawget(context.environment.getgenv(), "__skidafMapFarm")) end
+	if state.cfg.farmSort == true then pcall(vote.sortFarm, state, sharedMapFarm) end
 	for index = 1, 3 do
 		local pad = pads[index]
 		if pad and pad.active and not vote.keyForIcon(state, pad.icon) then vote.discover(state, pad.name, nil, clock()) end
@@ -4284,32 +4783,32 @@ end
 function ServerIdentity.MapVote.controls(state)
 	local context, vote = state.context, ServerIdentity.MapVote
 	local section = context.section
-	section:Group({Title = "Map Vote", Side = "Left"})
+	section:Group({Title = I18N.tr("Map Vote"), Side = "Left"})
 	state.rows = vote.rows(state, section:Container(), false)
-	state.countSlider = section:Slider({Text = "Votes to add", Min = 1, Max = 100, Default = state.cfg.count, Decimals = 0,
+	state.countSlider = section:Slider({Text = I18N.tr("Votes to add"), Min = 1, Max = 100, Default = state.cfg.count, Decimals = 0,
 		Callback = function(value) state.cfg.count = math.clamp(math.floor(tonumber(value) or 10), 1, 100) end})
-	section:Button({Text = "Dupe Votes", Callback = function() vote.start(state, state.sel or 1) end})
-	section:Button({Text = "Stop", Callback = function() state.stop = true end})
-	state.statusLabel = section:Note({Text = "Waiting for vote"})
-	section:Toggle({Text = "Vote Panel", Default = state.cfg.panel ~= false, Callback = function(value) state.cfg.panel = not not value end})
-	section:Toggle({Text = "Silent Respawn", Default = state.cfg.silent ~= false, Callback = function(value) state.cfg.silent = not not value end})
-	section:Group({Title = "Auto Dupe", Side = "Right"})
-	section:Toggle({Text = "Auto Dupe", Default = state.cfg.auto == true, Callback = function(value)
+	section:Button({Text = I18N.tr("Dupe Votes"), Callback = function() vote.start(state, state.sel or 1) end})
+	section:Button({Text = I18N.tr("Stop"), Callback = function() state.stop = true end})
+	state.statusLabel = section:Note({Text = I18N.tr("Waiting for vote")})
+	section:Toggle({Text = I18N.tr("Vote Panel"), Default = state.cfg.panel ~= false, Callback = function(value) state.cfg.panel = not not value end})
+	section:Toggle({Text = I18N.tr("Silent Respawn"), Default = state.cfg.silent ~= false, Callback = function(value) state.cfg.silent = not not value end})
+	section:Group({Title = I18N.tr("Auto Dupe"), Side = "Right"})
+	section:Toggle({Text = I18N.tr("Auto Dupe"), Default = state.cfg.auto == true, Callback = function(value)
 		state.cfg.auto = not not value
 		if value then context.environment.task.defer(vote.autoStart, state) end
 	end})
-	section:Toggle({Text = "Farm Priority", Default = state.cfg.farmSort == true, Callback = function(value)
+	section:Toggle({Text = I18N.tr("Farm Priority"), Default = state.cfg.farmSort == true, Callback = function(value)
 		state.cfg.farmSort = not not value
-		if value then pcall(vote.sortFarm, state, rawget(context.environment.getgenv(), "__skidafMapFarm")) end
+		if value then pcall(vote.sortFarm, state, sharedMapFarm) end
 		vote.renderPriority(state)
 	end})
-	section:Toggle({Text = "Explore Maps", Default = state.cfg.explore == true, Callback = function(value)
+	section:Toggle({Text = I18N.tr("Explore Maps"), Default = state.cfg.explore == true, Callback = function(value)
 		state.cfg.explore = not not value
-		if state.cfg.farmSort then pcall(vote.sortFarm, state, rawget(context.environment.getgenv(), "__skidafMapFarm")) end
+		if state.cfg.farmSort then pcall(vote.sortFarm, state, sharedMapFarm) end
 		vote.renderPriority(state)
 	end})
-	section:Dropdown({Text = "Other maps", Default = state.cfg.fallback, Options = {
-		{code = "skip", label = "Don't dupe"}, {code = "leading", label = "Dupe most voted"}, {code = "first", label = "Dupe first map"}},
+	section:Dropdown({Text = I18N.tr("Other maps"), Default = state.cfg.fallback, Options = {
+		{code = "skip", label = I18N.tr("Don't dupe")}, {code = "leading", label = I18N.tr("Dupe most voted")}, {code = "first", label = I18N.tr("Dupe first map")}},
 		Callback = function(value) state.cfg.fallback = value end})
 	section:Header("Map Priority", "Right")
 	local container = section:Container()
@@ -4320,7 +4819,7 @@ function ServerIdentity.MapVote.controls(state)
 		context.create("UIListLayout", {Padding = environment.UDim.new(0, 3), SortOrder = environment.Enum.SortOrder.LayoutOrder}, state.priorityList)
 		vote.renderPriority(state)
 	end
-	section:Button({Text = "Reset Priority", Callback = function() vote.resetPriority(state) end})
+	section:Button({Text = I18N.tr("Reset Priority"), Callback = function() vote.resetPriority(state) end})
 end
 
 function ServerIdentity.MapVote.install(context)
@@ -4329,10 +4828,10 @@ function ServerIdentity.MapVote.install(context)
 	state.iconFor = function(name) return vote.icon(state, vote.key(name)) end
 	state.isKey = function(key) return state.maps[key] ~= nil end
 	state.sortFarm = function()
-		vote.sortFarm(state, rawget(context.environment.getgenv(), "__skidafMapFarm"))
+		vote.sortFarm(state, sharedMapFarm)
 		vote.renderPriority(state)
 	end
-	context.environment.getgenv().__skidafVoteDbg = state
+	sharedVoteDbg = state
 	pcall(vote.panel, state)
 	context.environment.task.spawn(function()
 		local lastObservation = -math.huge
@@ -4386,11 +4885,11 @@ local function MapVoteControls(context, state)
 	end)
 	toggle(auto, "FarmPriority", "Farm Priority", nil, state.cfg.farmSort == true, function(value)
 		state.cfg.farmSort = not not value
-		if value then pcallFn(vote.sortFarm, state, rawget(getgenv(), "__skidafMapFarm")) end
+		if value then pcallFn(vote.sortFarm, state, sharedMapFarm) end
 	end)
 	toggle(auto, "ExploreMaps", "Explore Maps", nil, state.cfg.explore == true, function(value)
 		state.cfg.explore = not not value
-		if state.cfg.farmSort then pcallFn(vote.sortFarm, state, rawget(getgenv(), "__skidafMapFarm")) end
+		if state.cfg.farmSort then pcallFn(vote.sortFarm, state, sharedMapFarm) end
 	end)
 	dropdown(auto, "OtherMaps", "Other maps", {
 		{code = "skip", label = "Don't dupe"},
@@ -4422,7 +4921,7 @@ local function MapVoteControls(context, state)
 				if not target or target > #order then return end
 				order[index], order[target] = order[target], order[index]
 			end},
-			{Title = state.cfg.off[key] == true and "Enable" or "Disable", Callback = function()
+			{Title = I18N.tr(state.cfg.off[key] == true and "Enable" or "Disable"), Callback = function()
 				state.cfg.off[key] = state.cfg.off[key] ~= true and true or nil
 			end},
 		}})
@@ -4439,9 +4938,9 @@ local function MapVoteControls(context, state)
 				local off = state.cfg.off[key] == true
 				if not off then rank += 1 end
 				if entry then
-					entry.label:SetText((off and "· " or tostringFn(rank) .. ". ") .. map.name .. (off and " (off)" or ""))
+					entry.label:SetText((off and "· " or tostringFn(rank) .. ". ") .. map.name .. (off and I18N.tr(" (off)") or ""))
 					if entry.toggleButton and entry.toggleButton.SetTitle then
-						pcallFn(function() entry.toggleButton:SetTitle(off and "Enable" or "Disable") end)
+						pcallFn(function() entry.toggleButton:SetTitle(I18N.tr(off and "Enable" or "Disable")) end)
 					end
 				end
 			end
@@ -4665,11 +5164,12 @@ CoinAura.controls(context, coinAura)
 local antiAfk, stopAntiAfk = AntiAFK.install(context)
 AntiAFK.controls(context, antiAfk)
 
-Window:AddSettingsTab({Title = "Configurations", Icon = 9405931578})
+Window:AddSettingsTab({Title = I18N.tr("Configurations"), Icon = 9405931578})
 UbunLuaU:LoadAutoload()
 
 UbunLuaU:OnUnload(function()
 	alive = false
+	if getgenv().__skidafAutoFarmStandalone == singleton then getgenv().__skidafAutoFarmStandalone = nil end
 	pcallFn(FarmRuntime.applyPerformance, context, farmState, false)
 	pcallFn(stopFarm)
 	pcallFn(stopEventFarm)
@@ -4689,7 +5189,7 @@ singleton = {
 	context = context,
 	api = farmApi,
 	stop = function()
-		Window:Destroy()
+		UbunLuaU:Destroy()
 	end,
 }
 getgenv().__skidafAutoFarmStandalone = singleton
