@@ -131,6 +131,7 @@ UbunLuaU:OnThemeChanged(function()
 		end
 	end
 end)
+local voteColorProps = {"BackgroundColor3", "TextColor3"}
 local function voteCreate(className, properties, parent)
 	local object = env.Instance.new(className)
 	if className == "Frame" or className == "TextButton" or className == "TextLabel" or className == "ImageLabel" or className == "ImageButton" or className == "CanvasGroup" then
@@ -138,7 +139,7 @@ local function voteCreate(className, properties, parent)
 	end
 	if className == "TextButton" or className == "ImageButton" then object.AutoButtonColor = false end
 	for key, value in pairs(properties) do object[key] = value end
-	for _, prop in {"BackgroundColor3", "TextColor3"} do
+	for _, prop in voteColorProps do
 		local value = properties[prop]
 		if typeof(value) == "Color3" then
 			local rgbKey = string.format("%d,%d,%d", math.floor(value.R * 255 + 0.5), math.floor(value.G * 255 + 0.5), math.floor(value.B * 255 + 0.5))
@@ -437,12 +438,12 @@ end
 local FarmState = {}
 local FARM_ROLES = {Zombie = true, Survivor = true, Vampire = true, Hunter = true, Villager = true, Freezer = true, Runner = true}
 local FARM_OPTIONS = {"respawnOnFull", "antiFling", "avoidMurder", "autoFling", "killAura", "pickGun", "shootOnFull",
-	"skidafShootDone", "flingMurderDone", "piercerBullet", "disable3D", "capFps"}
+	"flingMurderDone", "piercerBullet", "disable3D", "capFps"}
 
 function FarmState.create(context)
 	local state = {enabled = false, round = false, active = false, session = 0, total = 0, rate = 0,
 		respawnOnFull = false, antiFling = false, avoidMurder = false, autoFling = false, killAura = false,
-		pickGun = false, shootOnFull = false, skidafShootDone = false, flingMurderDone = false, piercerBullet = true, disable3D = false, capFps = false,
+		pickGun = false, shootOnFull = false, flingMurderDone = false, piercerBullet = true, disable3D = false, capFps = false,
 		fpsCap = 30, collected = {}, full = {}, skipped = {}, containers = {}, containersAt = 0,
 		bagItems = {}, bagAt = 0, coinsStarted = 0, knownRound = false, forcedFull = false,
 		coinFilter = "All", maxBag = 40, lastKind = "SnowToken"}
@@ -452,6 +453,7 @@ function FarmState.create(context)
 		local saved = context.http:JSONDecode(environment.readfile("skidafMM2_config.json"))
 		if type(saved) ~= "table" then return end
 		for _, key in FARM_OPTIONS do if type(saved[key]) == "boolean" then state[key] = saved[key] end end
+		if saved.skidafShootDone == true then state.shootOnFull = true end
 		if type(saved.totalCoins) == "number" then state.total = saved.totalCoins end
 		if saved.coinFilter == "All" or saved.coinFilter == "SnowToken" or saved.coinFilter == "Coin" then state.coinFilter = saved.coinFilter end
 		if type(saved.fpsCap) == "number" then state.fpsCap = clamp(floor(saved.fpsCap), 5, 240) end
@@ -611,7 +613,6 @@ end
 function FarmMotion.touch(context, character, coin)
 	local environment = context.environment
 	if type(environment.firetouchinterest) ~= "function" or not character or not coin or not coin.Parent then return end
-	local globals = globals
 	if globals.__skidafInvis and globals.__skidafInvis.active then globals.__skidafInvisPause = clock() + 0.35 end
 	for _, part in FarmMotion.parts(character) do
 		pcallFn(function() environment.firetouchinterest(part, coin, 0); environment.firetouchinterest(part, coin, 1) end)
@@ -1105,6 +1106,10 @@ function FarmMotion.ensureMover(context, root, humanoid, withoutGyro)
 	return velocity, gyro
 end
 
+function FarmMotion.walkSpeed(context)
+	return math.clamp(tonumber(context.configuration.farm.speed) or 21, 8, 22)
+end
+
 function FarmMotion.move(context, root, velocity, gyro, destination, delta, speed)
 	local direction = destination - root.Position
 	local distance = direction.Magnitude
@@ -1384,6 +1389,21 @@ function FarmRuntime.zombieFling(context, state, motion, duel, root, now)
 	end)
 end
 
+FarmRuntime.TOUCH_PARTS = {"HumanoidRootPart", "UpperTorso", "Torso", "LowerTorso", "Head"}
+
+function FarmRuntime.touchTarget(environment, handle, target)
+	for _, name in FarmRuntime.TOUCH_PARTS do
+		local part = target:FindFirstChild(name)
+		if not part then continue end
+		pcallFn(function()
+			environment.firetouchinterest(handle, part, 0)
+			environment.firetouchinterest(handle, part, 1)
+			environment.firetouchinterest(part, handle, 0)
+			environment.firetouchinterest(part, handle, 1)
+		end)
+	end
+end
+
 function FarmRuntime.killAll(context)
 	local character, environment = context.player.Character, context.environment
 	local root = character and character:FindFirstChild("HumanoidRootPart")
@@ -1403,16 +1423,7 @@ function FarmRuntime.killAll(context)
 		local target = player.Character
 		local targetHumanoid, targetRoot = target:FindFirstChild("Humanoid"), target:FindFirstChild("HumanoidRootPart")
 		if not targetHumanoid or targetHumanoid.Health <= 0 or not targetRoot then continue end
-		for _, name in {"HumanoidRootPart", "UpperTorso", "Torso", "LowerTorso", "Head"} do
-			local part = target:FindFirstChild(name)
-			if not part then continue end
-			pcallFn(function()
-				environment.firetouchinterest(handle, part, 0)
-				environment.firetouchinterest(handle, part, 1)
-				environment.firetouchinterest(part, handle, 0)
-				environment.firetouchinterest(part, handle, 1)
-			end)
-		end
+		FarmRuntime.touchTarget(environment, handle, target)
 		pcallFn(function() knife:Activate() end)
 	end
 end
@@ -1581,7 +1592,6 @@ function FarmRuntime.shoot(context, motion, target)
 	local root = character:FindFirstChild("HumanoidRootPart")
 	local gyro = root and root:FindFirstChild("skidafBG")
 	if gyro then pcallFn(function() gyro:Destroy() end) end
-	local globals = globals
 	local aim = rawgetFn(globals, "__skidafAimX")
 	if aim and aim.alive and type(aim.fireFor) == "function" then
 		if (type(aim.ready) ~= "function" or aim.ready()) and not aim.queued
@@ -1608,7 +1618,7 @@ end
 function FarmRuntime.resetMotion(motion)
 	FarmMotion.restoreTouch(motion)
 	motion.coin, motion.hold, motion.gunTarget = nil, nil, nil
-	motion.lastHide, motion.idleHold, motion.behindUntil, motion.behindTarget = nil, nil, nil, nil
+	motion.lastHide, motion.idleHold, motion.shootTarget = nil, nil, nil
 	motion.holdSpot, motion.holdTarget, motion.holdTargetAt = nil, nil, nil
 	motion.info, motion.skip, motion.pending, motion.att, motion.tp = {}, {}, {}, {}, {}
 	if motion.phase ~= "idle" then motion.phase = "go" end
@@ -1616,7 +1626,6 @@ end
 
 function FarmRuntime.setEnabled(context, state, motion, enabled)
 	state.enabled = enabled
-	local globals = globals
 	local antiCoin = globals.__skidafAntiCoinInfo
 	if enabled and globals.__skidafAntiCoin and antiCoin and type(antiCoin.set) == "function" then
 		state.restoreAntiCoin = true
@@ -1879,17 +1888,18 @@ function FarmRuntime.tick(context, state, motion, runtime, delta)
 			handled = true
 		end
 		if not handled and state.shootOnFull and SheriffRuntime.gun(context) and murderer then
-			local _, target = AimTarget.murderer(context, roles)
-			if target and now - (motion.shootT or 0) >= 0.2 then motion.shootT = now; pcall(FarmRuntime.shoot, context, motion, target) end
-			handled = target ~= nil
-		end
-		if not handled and state.skidafShootDone and SheriffRuntime.gun(context) and murderer then
 			local _, skidafTarget = AimTarget.murderer(context, roles)
+			if skidafTarget ~= motion.shootTarget or now - (motion.shootSeen or 0) > 1 then
+				motion.shootTarget, motion.shootSince = skidafTarget, now
+			end
+			motion.shootSeen = now
+			local behind = now - motion.shootSince > 3
+			if skidafTarget and not behind then
+				if now - (motion.shootT or 0) >= 0.2 then motion.shootT = now; pcall(FarmRuntime.shoot, context, motion, skidafTarget) end
+				handled = true
+			end
 			local skidafRoot = skidafTarget and skidafTarget:FindFirstChild("HumanoidRootPart")
-			if skidafTarget and skidafRoot then
-				if motion.behindTarget ~= skidafTarget or not motion.behindUntil or now >= motion.behindUntil then
-					motion.behindTarget, motion.behindUntil = skidafTarget, now + 0.5
-				end
+			if behind and skidafTarget and skidafRoot then
 				local look = skidafRoot.CFrame.LookVector
 				local flat = environment.Vector3.new(look.X, 0, look.Z)
 				if flat.Magnitude < 0.1 then
@@ -1997,24 +2007,24 @@ function FarmRuntime.tick(context, state, motion, runtime, delta)
 		end
 		motion.phase, motion.coin, motion.tp.coin = "full", nil, nil
 		FarmMotion.move(context, root, velocity, gyro, FarmMotion.shootSpot(context, state, motion, root, now), delta,
-			math.clamp(tonumber(context.configuration.farm.speed) or 21, 8, 22))
+			FarmMotion.walkSpeed(context))
 		return
 	end
 	if full and not gun and method ~= "Teleport" then
 		motion.phase, motion.coin = "full", nil
 		if shooting or zombieTarget then
 			FarmMotion.move(context, root, velocity, gyro, FarmMotion.shootSpot(context, state, motion, root, now), delta,
-				math.clamp(tonumber(context.configuration.farm.speed) or 21, 8, 22))
+				FarmMotion.walkSpeed(context))
 			return
 		end
 		if not motion.hold or (motion.hold - root.Position).Magnitude > 60 then motion.hold = FarmMotion.hideAt(context, state, motion, root, now) end
-		FarmMotion.move(context, root, velocity, gyro, motion.hold, delta, math.clamp(tonumber(context.configuration.farm.speed) or 21, 8, 22))
+		FarmMotion.move(context, root, velocity, gyro, motion.hold, delta, FarmMotion.walkSpeed(context))
 		return
 	end
 	if zombieShooting then
 		motion.phase = "zshoot"
 		FarmMotion.move(context, root, velocity, gyro, FarmMotion.shootSpot(context, state, motion, root, now), delta,
-			math.clamp(tonumber(context.configuration.farm.speed) or 21, 8, 22))
+			FarmMotion.walkSpeed(context))
 		return
 	end
 	motion.hold, motion.spot = nil, nil
@@ -2037,7 +2047,7 @@ function FarmRuntime.install(context)
 	api.setEnabled = function(value) FarmRuntime.setEnabled(context, state, motion, value) end
 	api.getEnabled = function() return state.enabled end
 	local setters = {Respawn = "respawnOnFull", AntiFling = "antiFling", Avoid = "avoidMurder", AutoFling = "autoFling",
-		KillAura = "killAura", PickGun = "pickGun", ShootFull = "shootOnFull", skidafShootDone = "skidafShootDone",
+		KillAura = "killAura", PickGun = "pickGun", ShootFull = "shootOnFull",
 		FlingDone = "flingMurderDone", Piercer = "piercerBullet", Disable3D = "disable3D", CapFps = "capFps"}
 	for name, key in setters do
 		api["set" .. name] = function(value) state[key] = value; FarmState.save(context, state) end
@@ -2143,7 +2153,7 @@ function FarmRuntime.install(context)
 			state.firstJump = true
 			FarmRuntime.resetMotion(motion)
 		end)
-		listen("RoundEndFade", function() FarmState.roundEnd(state); motion.lastHide, motion.idleHold, motion.behindUntil, motion.behindTarget = nil, nil, nil, nil; motion.holdSpot, motion.holdTarget, motion.holdTargetAt = nil, nil, nil end)
+		listen("RoundEndFade", function() FarmState.roundEnd(state); motion.lastHide, motion.idleHold, motion.shootTarget = nil, nil, nil; motion.holdSpot, motion.holdTarget, motion.holdTargetAt = nil, nil, nil end)
 		listen("CoinCollected", function(kind, count, maximum)
 			if state.enabled then pcall(mapFarm.hop) end
 			motion.evAt = environment.os.clock()
@@ -2532,7 +2542,6 @@ function RoleFarm.shoot(context, state, roles)
 		return true
 	end
 	state.target = target.Name
-	local globals = globals
 	local aim = rawgetFn(globals, "__skidafAimX")
 	if type(aim) == "table" and aim.alive and type(aim.fireFor) == "function" then
 		pcallFn(aim.fireFor, target, false, false)
@@ -2563,16 +2572,7 @@ function RoleFarm.stabAll(context, roles)
 		local humanoid = target and target:FindFirstChildOfClass("Humanoid")
 		if not humanoid or humanoid.Health <= 0 then continue end
 		count += 1
-		for _, name in {"HumanoidRootPart", "UpperTorso", "Torso", "LowerTorso", "Head"} do
-			local part = target:FindFirstChild(name)
-			if not part then continue end
-			pcallFn(function()
-				environment.firetouchinterest(handle, part, 0)
-				environment.firetouchinterest(handle, part, 1)
-				environment.firetouchinterest(part, handle, 0)
-				environment.firetouchinterest(part, handle, 1)
-			end)
-		end
+		FarmRuntime.touchTarget(environment, handle, target)
 	end
 	if count > 0 then pcallFn(function() knife:Activate() end) end
 	return count
@@ -3419,15 +3419,13 @@ function FarmRuntime.controls(context, api)
 		store(settings, "rejoin", not not value)
 	end)
 	for _, option in {{"Pick Up Gun", "PickGun", "pickGun"},
-		{"Shoot Murderer on full bag", "ShootFull", "shootOnFull"},
+		{"Auto Shoot Murderer on full bag (Sheriff)", "ShootFull", "shootOnFull"},
 		{"Auto-Respawn on full bag", "Respawn", "respawnOnFull"},
 		{"Avoid Murderer", "Avoid", "avoidMurder"},
 		{"Kill all on full bag (murder role)", "KillAura", "killAura"}} do
 		toggle(owner, option[2], option[1], nil, api["get" .. option[2]]() == true, api["set" .. option[2]])
 	end
 	owner:AddDivider()
-	toggle(owner, "skidafShootDone", "Auto Shoot Murder when Done (Sheriff)", nil,
-		api.getskidafShootDone() == true, api.setskidafShootDone)
 	toggle(owner, "FlingDone", "Auto Fling Murderer when Done", nil,
 		api.getFlingDone() == true, api.setFlingDone)
 	toggle(owner, "Piercer", "Piercer Bullet when Blocked", "Silent aim bullet spawns past walls at the murderer.",
