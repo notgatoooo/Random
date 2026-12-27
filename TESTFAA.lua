@@ -213,6 +213,9 @@ local I18N = {active = false, pt = {
 	["Aura Radius"] = "Raio da Aura",
 	["Disable AFK Kick"] = "Desativar Expulsão AFK",
 	["Prevents the 20 minute AFK kick."] = "Evita a expulsão por 20 minutos de inatividade.",
+	["Players Online"] = "Usuarios Ativos",
+	["Loading..."] = "Carregando...",
+	["Error"] = "Erro",
 }}
 
 function I18N.tr(text)
@@ -5144,8 +5147,81 @@ function AntiAFK.controls(context, state)
 	end)
 end
 
+local UserCounter = {}
+
+function UserCounter.install(label)
+	if type(WebSocket) ~= "table" or type(WebSocket.connect) ~= "function" then return nil end
+	local running = true
+	local socket
+	local shown = false
+	local backoff = 2
+	local function hide()
+		if shown then shown = false; label:SetVisible(false) end
+	end
+	local function show(count)
+		label:SetText(I18N.tr("Players Online") .. ": " .. tostring(math.floor(count)))
+		if not shown then shown = true; label:SetVisible(true) end
+	end
+	local function showLoading()
+		label:SetText(I18N.tr("Loading..."))
+		if not shown then shown = true; label:SetVisible(true) end
+	end
+	local function showError(err)
+		label:SetText(I18N.tr("Error") .. ": " .. tostring(err))
+		if not shown then shown = true; label:SetVisible(true) end
+	end
+	local function handleMessage(text)
+		if text == "pong" then return end
+		local ok, data = pcallFn(function() return http:JSONDecode(text) end)
+		if ok and type(data) == "table" and data.type == "user_count" and type(data.count) == "number" then
+			show(data.count)
+		end
+	end
+	local connect
+	local function scheduleReconnect()
+		if not running then return end
+		taskDelay(backoff, connect)
+		backoff = math.min(backoff * 2, 60)
+	end
+	connect = function()
+		if not running then return end
+		showLoading()
+		local ok, result = pcallFn(WebSocket.connect, "ws://78.154.103.34:13710/server/connect")
+		if not ok then showError(result); scheduleReconnect(); return end
+		socket = result
+		local thisSocket = socket
+		socket.OnMessage:Connect(function(text)
+			if socket ~= thisSocket then return end
+			backoff = 2
+			handleMessage(text)
+		end)
+		socket.OnClose:Connect(function()
+			if socket ~= thisSocket then return end
+			socket = nil
+			hide()
+			scheduleReconnect()
+		end)
+	end
+	taskSpawn(function()
+		while running do
+			if socket then pcallFn(function() socket:Send("ping") end) end
+			taskWait(15)
+		end
+	end)
+	showLoading()
+	taskSpawn(connect)
+	return function()
+		running = false
+		hide()
+		if socket then pcallFn(function() socket:Close() end) end
+	end
+end
+
 local farmState, _, farmApi, stopFarm = FarmRuntime.install(context)
 coinTab:AddGUI()
+local counterLabel = coinTab:AddLabel(I18N.tr("Players Online") .. ": 0")
+counterLabel:SetVisible(false)
+local stopUserCounter = UserCounter.install(counterLabel)
 coinTab:AddDivider()
 FarmRuntime.controls(context, farmApi)
 local eventFarm, stopEventFarm = EventFarm.install(context)
@@ -5187,6 +5263,7 @@ UbunLuaU:OnUnload(function()
 	pcallFn(stopRoleFarm)
 	pcallFn(stopBoxes)
 	pcallFn(stopWebhook)
+	pcallFn(stopUserCounter)
 	pcallFn(stopAntiAfk)
 	pcallFn(stopMapVote)
 	pcallFn(function() voteGui:Destroy() end)
