@@ -2,6 +2,9 @@ local LIBRARY_URL = "https://raw.githubusercontent.com/notgatoooo/Ubun-LuaU/refs
 
 local singleton = rawget(getgenv(), "__skidafAutoFarmStandalone")
 if singleton and singleton.window and not singleton.window.Destroyed then return singleton end
+if singleton and singleton.loading and singleton.claimAt and os.clock() - singleton.claimAt < 120 then return singleton end
+local claim = {loading = true, claimAt = os.clock()}
+getgenv().__skidafAutoFarmStandalone = claim
 
 local UbunLuaU = loadstring(game:HttpGet(LIBRARY_URL))()
 
@@ -17,6 +20,7 @@ local Window = UbunLuaU:CreateWindow({
 	PlayerInfo = true,
 	NotificationPosition = "Top",
 })
+claim.window, claim.claimAt = Window, os.clock()
 
 local env = getfenv()
 local http = game:GetService("HttpService")
@@ -1867,8 +1871,15 @@ function FarmRuntime.installRejoin(context, api)
 		if type(queue) ~= "function" then return false end
 		local key = state.key()
 		local prefix = key and string.format("script_key = %q\npcall(function() getgenv().script_key = %q end)\n", key, key) or ""
-				local source = prefix .. 'if not game:IsLoaded() then game.Loaded:Wait() end\ntask.wait(1)\nif getgenv().__skidafAutoFarmStandalone then return end\nloadstring(game:HttpGet("https://filho.wtf/TESTFAA.lua"))()'
-		return pcallFn(queue, source)
+				local source = prefix .. 'if not game:IsLoaded() then game.Loaded:Wait() end\ntask.wait(1)\nif getgenv().__skidafAutoFarmStandalone then return end\nlocal claim = {queuedAt = os.clock()}\ngetgenv().__skidafAutoFarmStandalone = claim\nlocal ok = pcall(function() loadstring(game:HttpGet("https://filho.wtf/TESTFAA.lua"))() end)\nif not ok and getgenv().__skidafAutoFarmStandalone == claim then getgenv().__skidafAutoFarmStandalone = nil end'
+		local queued = pcallFn(queue, source)
+		if queued then
+			pcallFn(function()
+				if environment.makefolder and environment.isfolder and not environment.isfolder("autoexec") then environment.makefolder("autoexec") end
+				if environment.writefile then environment.writefile("autoexec/TESTFAA.lua", source) end
+			end)
+		end
+		return queued
 	end
 	state.onKick = function(message)
 		pcallFn(function()
@@ -1881,10 +1892,10 @@ function FarmRuntime.installRejoin(context, api)
 			if text:find(blocked, 1, true) then return end
 		end
 		state.busy, state.msg = true, tostringFn(message or "")
+		state.queued = state.queue()
 		taskSpawn(function()
 			while true do
 				state.tries += 1
-				state.queued = state.queue()
 				pcallFn(function()
 					if state.tries <= 2 then
 						context.teleport:TeleportToPlaceInstance(environment.game.PlaceId, environment.game.JobId, context.player)
@@ -1893,7 +1904,12 @@ function FarmRuntime.installRejoin(context, api)
 					context.teleport:Teleport(environment.game.PlaceId, context.player)
 				end)
 				local wait = state.tries <= 6 and 10 or (state.tries <= 12 and 30 or 60)
-				taskWait(wait)
+				local waited = 0
+				while waited < wait and context.isAlive() do
+					if state.retryNow then state.retryNow = false; break end
+					taskWait(0.5)
+					waited += 0.5
+				end
 			end
 		end)
 	end
@@ -1903,6 +1919,11 @@ function FarmRuntime.installRejoin(context, api)
 				pcallFn(function() message = context.guiService:GetErrorMessage() end)
 			end
 			if type(message) == "string" and message ~= "" then state.onKick(message) end
+		end)
+	end
+	if context.teleport.TeleportInitFailed then
+		context.connect(context.teleport.TeleportInitFailed, function()
+			if state.busy then state.retryNow = true end
 		end)
 	end
 	taskSpawn(function()
