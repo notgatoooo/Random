@@ -218,6 +218,9 @@ local I18N = {active = false, pt = {
 	["Disable AFK Kick"] = "Desativar Expulsão AFK",
 	["Prevents the 20 minute AFK kick."] = "Evita a expulsão por 20 minutos de inatividade.",
 	["Players Online"] = "Usuarios Ativos",
+	["Teleport to Sub-Place"] = "Teleportar pro Servidor HvH",
+	["TP To Normal MM2"] = "Teleportar pro MM2 Normal",
+	["Failed TP! %s"] = "TP Falho! %s",
 	["Loading..."] = "Carregando...",
 	["Error"] = "Erro",
 }}
@@ -5061,6 +5064,38 @@ function CoinAura.controls(context, state)
 	end)
 end
 
+local function teleportToPlace(context, placeId)
+	local environment = context.environment
+	local queue = environment.syn and environment.syn.queue_on_teleport or environment.queue_on_teleport
+		or environment.queueonteleport or environment.fluxus and environment.fluxus.queue_on_teleport
+	if type(queue) ~= "function" then
+		notify(string.format(I18N.tr("Failed TP! %s"), "queue_on_teleport unavailable"), "error")
+		return
+	end
+	local key = rawgetFn(globals, "script_key")
+	if type(key) ~= "string" or key == "" then key = rawgetFn(environment._G or {}, "script_key") end
+	local prefix = type(key) == "string" and key ~= ""
+		and string.format("script_key = %q\npcall(function() getgenv().script_key = %q end)\n", key, key) or ""
+	local source = prefix .. 'if not game:IsLoaded() then game.Loaded:Wait() end\ntask.wait(1)\nif getgenv().__skidafAutoFarmStandalone then return end\nlocal claim = {queuedAt = os.clock()}\ngetgenv().__skidafAutoFarmStandalone = claim\nlocal ok = pcall(function() loadstring(game:HttpGet("https://filho.wtf/TESTFAA.lua"))() end)\nif not ok and getgenv().__skidafAutoFarmStandalone == claim then getgenv().__skidafAutoFarmStandalone = nil end'
+	local queued, queueErr = pcallFn(queue, source)
+	if not queued then
+		notify(string.format(I18N.tr("Failed TP! %s"), tostringFn(queueErr)), "error")
+		return
+	end
+	local ok, err = pcallFn(function() context.teleport:Teleport(placeId, context.player) end)
+	if not ok then ok, err = pcallFn(function() context.teleport:TeleportToPlaceInstance(placeId, environment.game.JobId, context.player) end) end
+	if not ok then
+		local okPrompt, errPrompt = pcallFn(function() context.guiService:OpenGameInvitePrompt(context.player, placeId) end)
+		if not okPrompt then
+			local ok2, err2 = pcallFn(function() context.teleport:PromptGameInvite(context.player) end)
+			ok, err = ok2, err2
+		else
+			ok, err = okPrompt, errPrompt
+		end
+	end
+	if not ok then notify(string.format(I18N.tr("Failed TP! %s"), tostringFn(err)), "error") end
+end
+
 local AntiAFK = {}
 
 function AntiAFK.install(context)
@@ -5166,6 +5201,8 @@ function AntiAFK.controls(context, state)
 		state.setEnabled(value)
 		store(settings, "antiAfk", state.on)
 	end)
+	button(owner, "Teleport to Sub-Place", nil, function() teleportToPlace(context, 80469437126309) end)
+	button(owner, "TP To Normal MM2", nil, function() teleportToPlace(context, 142823291) end)
 end
 
 local UserCounter = {}
