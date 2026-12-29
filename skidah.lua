@@ -218,6 +218,9 @@ local I18N = {active = false, pt = {
 	["Disable AFK Kick"] = "Desativar Expulsão AFK",
 	["Prevents the 20 minute AFK kick."] = "Evita a expulsão por 20 minutos de inatividade.",
 	["Players Online"] = "Usuarios Ativos",
+	["Kick %s out of the group?"] = "Expulsar %s do grupo?",
+	["Leave the group?"] = "Sair do grupo?",
+	["Cancel"] = "Cancelar",
 	["Alt Control"] = "Controle de Alt",
 	["Login"] = "Entrar",
 	["Group"] = "Grupo",
@@ -240,6 +243,7 @@ local I18N = {active = false, pt = {
 	["Send Group Reports"] = "Enviar Relatórios do Grupo",
 	["Send Test Report"] = "Enviar Relatório de Teste",
 	["Alt Control Report"] = "Relatório do Alt Control",
+	["Actions"] = "Ações",
 	["Not connected"] = "Não conectado",
 	["Select a user first"] = "Selecione um usuário",
 	["Fill in all fields"] = "Preencha todos os campos",
@@ -630,7 +634,7 @@ local roleTab = Window:AddTab({Title = I18N.tr("Role"), Icon = 96227408879666})
 local boxTab = Window:AddTab({Title = I18N.tr("Boxes"), Icon = 5430510661})
 local webhookTab = Window:AddTab({Title = I18N.tr("Webhook"), Icon = 113227027460609})
 local voteTab = Window:AddTab({Title = I18N.tr("Map Vote"), Icon = 7004723981})
-local altTab = Window:AddTab({Title = I18N.tr("Alt Control")})
+local altTab = Window:AddTab({Title = I18N.tr("Alt Control"), Icon = 135092808329782})
 
 local AimTarget = {}
 
@@ -5328,6 +5332,7 @@ function AltControl.install(context, api)
 		webhookUrl = "",
 		webhookOn = false,
 		webhookEvery = 10,
+		userIds = {},
 		ui = {},
 	}
 	local socket
@@ -5366,6 +5371,14 @@ function AltControl.install(context, api)
 	local function sendTable(tbl)
 		if not socket then return false end
 		return pcallFn(function() socket:Send(http:JSONEncode(tbl)) end)
+	end
+	local function confirmDialog(title, content, confirmTitle, onConfirm)
+		pcallFn(function()
+			Window:Dialog({Title = title, Content = content, Dismissible = true, Buttons = {
+				{Title = I18N.tr("Cancel"), Style = "Default"},
+				{Title = confirmTitle, Style = "Danger", Callback = function() onConfirm() end},
+			}})
+		end)
 	end
 	local function requestMembers()
 		if state.authed then sendTable({type = "members"}) end
@@ -5410,7 +5423,35 @@ function AltControl.install(context, api)
 		setRow(rows.Bag, prog.bag ~= "" and prog.bag or "-")
 		setRow(rows.Method, prog.method ~= "" and prog.method or "-")
 	end
-	local function refreshMembers()
+	local refreshMembers
+	local function resolveUserIds()
+		local missing = {}
+		for _, member in ipairs(state.members) do
+			if not state.userIds[member.username] then table.insert(missing, member.username) end
+		end
+		if #missing == 0 then return end
+		taskSpawn(function()
+			local request = environment.syn and environment.syn.request or environment.http_request or environment.request
+				or environment.http and environment.http.request
+			if type(request) ~= "function" then return end
+			local ok, response = pcallFn(request, {Url = "https://users.roblox.com/v1/usernames/users", Method = "POST",
+				Headers = {["Content-Type"] = "application/json"}, Body = http:JSONEncode({usernames = missing, excludeBannedUsers = false})})
+			if not ok or type(response) ~= "table" then return end
+			local body = response.Body or response.body
+			if type(body) ~= "string" then return end
+			local okDecode, data = pcallFn(function() return http:JSONDecode(body) end)
+			if not okDecode or type(data) ~= "table" or type(data.data) ~= "table" then return end
+			local changed = false
+			for _, entry in ipairs(data.data) do
+				if type(entry) == "table" and entry.name and entry.id then
+					state.userIds[entry.name] = entry.id
+					changed = true
+				end
+			end
+			if changed then refreshMembers() end
+		end)
+	end
+	refreshMembers = function()
 		local dropdown = state.ui.dropdown
 		if not dropdown then return end
 		local labels, nameByLabel, counts = {}, {}, {}
@@ -5439,6 +5480,7 @@ function AltControl.install(context, api)
 		chosen = chosen or labels[1]
 		state.selected = nameByLabel[chosen]
 		pcallFn(function() dropdown:SetValue(chosen, true) end)
+		resolveUserIds()
 		refreshProgress()
 	end
 	local buildLogin
@@ -5454,7 +5496,9 @@ function AltControl.install(context, api)
 		saveCredentials()
 		destroySection(state.ui.controlSection)
 		destroySection(state.ui.progressSection)
-		state.ui.controlSection, state.ui.progressSection = nil, nil
+		destroySection(state.ui.actionsSection)
+		destroySection(state.ui.webhookSection)
+		state.ui.controlSection, state.ui.progressSection, state.ui.actionsSection, state.ui.webhookSection = nil, nil, nil, nil
 		state.ui.dropdown, state.ui.controlStatus, state.ui.progressRows = nil, nil, nil
 		buildLogin(statusText)
 	end
@@ -5462,6 +5506,11 @@ function AltControl.install(context, api)
 		state.group = data.group or state.group
 		state.username = data.username or state.username
 		state.isLeader = data.role == "leader"
+		if type(data.webhook) == "table" then
+			if type(data.webhook.url) == "string" then state.webhookUrl = data.webhook.url end
+			state.webhookOn = data.webhook.on == true
+			state.webhookEvery = math.clamp(math.floor(tonumber(data.webhook.every) or 10), 1, 60)
+		end
 		if data.token then state.token = data.token end
 		state.authed = true
 		saveCredentials()
@@ -5535,6 +5584,19 @@ function AltControl.install(context, api)
 					setStatus(I18N.tr("Error") .. ": " .. err)
 				end
 			end
+		elseif kind == "webhook" then
+			if type(data.url) == "string" then state.webhookUrl = data.url end
+			state.webhookOn = data.on == true
+			state.webhookEvery = math.clamp(math.floor(tonumber(data.every) or 10), 1, 60)
+			saveCredentials()
+			pcallFn(function()
+				local urlOpt = UbunLuaU.Options["AF_AltWebhookURL"]
+				if urlOpt and urlOpt.SetValue then urlOpt:SetValue(state.webhookUrl, true) end
+				local onOpt = UbunLuaU.Options["AF_AltWebhookOn"]
+				if onOpt and onOpt.SetValue then onOpt:SetValue(state.webhookOn, true) end
+				local everyOpt = UbunLuaU.Options["AF_AltWebhookEvery"]
+				if everyOpt and everyOpt.SetValue then everyOpt:SetValue(state.webhookEvery, true) end
+			end)
 		elseif kind == "progress" then
 			state.progress[data.username] = data.progress
 			if state.selected == data.username then refreshProgress() end
@@ -5543,7 +5605,15 @@ function AltControl.install(context, api)
 		elseif kind == "kicked" then
 			teardownToLogin(I18N.tr("Kicked from group") .. (data.by and " by " .. data.by or ""))
 		elseif kind == "leader_changed" then
-			if data.username == state.username then state.isLeader = true end
+			if data.username == state.username and not state.isLeader then
+				state.isLeader = true
+				destroySection(state.ui.controlSection)
+				destroySection(state.ui.progressSection)
+				destroySection(state.ui.actionsSection)
+				destroySection(state.ui.webhookSection)
+				state.ui.controlSection, state.ui.progressSection, state.ui.actionsSection, state.ui.webhookSection = nil, nil, nil, nil
+				buildControl()
+			end
 			requestMembers()
 		elseif kind == "member_joined" or kind == "member_left" or kind == "member_online" or kind == "member_offline" then
 			requestMembers()
@@ -5627,56 +5697,42 @@ function AltControl.install(context, api)
 		local usernameInput = owner:AddInput("AF_AltUsername", {Title = I18N.tr("Username"), Placeholder = I18N.tr("Username"), Default = state.username or context.player.Name})
 		local passwordInput = owner:AddInput("AF_AltPassword", {Title = I18N.tr("Password"), Placeholder = I18N.tr("Password (min 8 characters)")})
 		state.ui.loginStatus = owner:AddLabel(statusText or "")
-		button(owner, "Create Group", nil, function()
-			if not state.connected then setStatus(I18N.tr("Not connected")); return end
-			if groupInput.Value == "" or usernameInput.Value == "" or passwordInput.Value == "" then
-				setStatus(I18N.tr("Fill in all fields"))
-				return
-			end
-			state.pendingAuth = "create"
-			sendTable({type = "create", group = groupInput.Value, username = usernameInput.Value, password = passwordInput.Value})
-		end)
-		button(owner, "Join Group", nil, function()
-			if not state.connected then setStatus(I18N.tr("Not connected")); return end
-			if groupInput.Value == "" or usernameInput.Value == "" or passwordInput.Value == "" then
-				setStatus(I18N.tr("Fill in all fields"))
-				return
-			end
-			state.pendingAuth = "join"
-			sendTable({type = "join", group = groupInput.Value, username = usernameInput.Value, password = passwordInput.Value})
-		end)
+		owner:AddButtonGroup({Buttons = {
+			{Title = I18N.tr("Create Group"), Callback = function()
+				if not state.connected then setStatus(I18N.tr("Not connected")); return end
+				if groupInput.Value == "" or usernameInput.Value == "" or passwordInput.Value == "" then
+					setStatus(I18N.tr("Fill in all fields"))
+					return
+				end
+				state.pendingAuth = "create"
+				sendTable({type = "create", group = groupInput.Value, username = usernameInput.Value, password = passwordInput.Value})
+			end},
+			{Title = I18N.tr("Join Group"), Callback = function()
+				if not state.connected then setStatus(I18N.tr("Not connected")); return end
+				if groupInput.Value == "" or usernameInput.Value == "" or passwordInput.Value == "" then
+					setStatus(I18N.tr("Fill in all fields"))
+					return
+				end
+				state.pendingAuth = "join"
+				sendTable({type = "join", group = groupInput.Value, username = usernameInput.Value, password = passwordInput.Value})
+			end},
+		}})
 	end
 	buildControl = function()
 		local owner = section(altTab, "Group")
 		state.ui.controlSection = owner
-		state.ui.dropdown = owner:AddDropdown("AF_AltUsers", {Title = I18N.tr("Users"), Values = {"-"}, Default = "-",
+		state.ui.dropdown = owner:AddDropdown("AF_AltUsers", {Title = I18N.tr("Users"), Values = {"-"}, Default = "-", OptionImage = function(label)
+				local byLabel = state.ui.nameByLabel
+				local uname = byLabel and byLabel[label]
+				local id = uname and state.userIds[uname]
+				if id then return "rbxthumb://type=AvatarHeadShot&id=" .. id .. "&w=48&h=48" end
+			end,
 			Callback = function(label)
 				local byLabel = state.ui.nameByLabel
 				state.selected = byLabel and byLabel[label] or nil
 				refreshProgress()
 			end})
 		state.ui.controlStatus = owner:AddLabel("")
-		owner:AddButtonGroup({Buttons = {
-			{Title = I18N.tr("Start Farming"), Callback = function() AltControl.sendCommand(state, "start") end},
-			{Title = I18N.tr("Stop Farming"), Callback = function() AltControl.sendCommand(state, "stop") end},
-		}})
-		owner:AddButtonGroup({Buttons = {
-			{Title = I18N.tr("Teleport to HvH Servers"), Callback = function() AltControl.sendCommand(state, "tp_sub") end},
-			{Title = I18N.tr("TP To Normal MM2"), Callback = function() AltControl.sendCommand(state, "tp_normal") end},
-		}})
-		button(owner, "Exit out of Game", nil, function() AltControl.sendCommand(state, "exit") end, "Danger")
-		local codeInput = owner:AddInput("AF_AltExec", {Title = I18N.tr("Code"), Placeholder = "print('hello')"})
-		button(owner, "Execute Code", nil, function()
-			if codeInput.Value ~= "" then AltControl.sendCommand(state, "exec", codeInput.Value) end
-		end, "Danger")
-		button(owner, "Kick out of Group", nil, function()
-			if not state.selected then setStatus(I18N.tr("Select a user first")); return end
-			sendTable({type = "kick", target = state.selected})
-		end, "Danger")
-		button(owner, "Leave Group", nil, function()
-			state.pendingAuth = "leave"
-			sendTable({type = "leave"})
-		end)
 		local progressOwner = section(altTab, "Farm Progress")
 		state.ui.progressSection = progressOwner
 		local progressRows = {}
@@ -5686,6 +5742,66 @@ function AltControl.install(context, api)
 			progressRows[name] = row
 		end
 		state.ui.progressRows = progressRows
+		local actions = section(altTab, "Actions")
+		state.ui.actionsSection = actions
+		actions:AddButtonGroup({Buttons = {
+			{Title = I18N.tr("Start Farming"), Callback = function() AltControl.sendCommand(state, "start") end},
+			{Title = I18N.tr("Stop Farming"), Callback = function() AltControl.sendCommand(state, "stop") end},
+		}})
+		actions:AddButtonGroup({Buttons = {
+			{Title = I18N.tr("Teleport to HvH Servers"), Callback = function() AltControl.sendCommand(state, "tp_sub") end},
+			{Title = I18N.tr("TP To Normal MM2"), Callback = function() AltControl.sendCommand(state, "tp_normal") end},
+		}})
+		button(actions, "Exit out of Game", nil, function() AltControl.sendCommand(state, "exit") end, "Danger")
+		actions:AddDivider()
+		local codeInput = actions:AddInput("AF_AltExec", {Title = I18N.tr("Code"), Placeholder = "print('hello')"})
+		button(actions, "Execute Code", nil, function()
+			if codeInput.Value ~= "" then AltControl.sendCommand(state, "exec", codeInput.Value) end
+		end, "Danger")
+		actions:AddDivider()
+		local memberButtons = {}
+		if state.isLeader then
+			table.insert(memberButtons, {Title = I18N.tr("Kick out of Group"), Style = "Danger", Callback = function()
+				if not state.selected then setStatus(I18N.tr("Select a user first")); return end
+				confirmDialog(I18N.tr("Kick out of Group"), string.format(I18N.tr("Kick %s out of the group?"), state.selected), I18N.tr("Kick out of Group"), function()
+					sendTable({type = "kick", target = state.selected})
+				end)
+			end})
+		end
+		table.insert(memberButtons, {Title = I18N.tr("Leave Group"), Callback = function()
+			confirmDialog(I18N.tr("Leave Group"), I18N.tr("Leave the group?"), I18N.tr("Leave Group"), function()
+				state.pendingAuth = "leave"
+				sendTable({type = "leave"})
+			end)
+		end})
+		actions:AddButtonGroup({Buttons = memberButtons})
+		local function syncWebhook()
+			if state.authed and state.isLeader then
+				sendTable({type = "webhook", url = state.webhookUrl, on = state.webhookOn, every = state.webhookEvery})
+			end
+		end
+		local webhookOwner = section(altTab, "Group Webhook")
+		state.ui.webhookSection = webhookOwner
+		local urlInput = webhookOwner:AddInput("AF_AltWebhookURL", {Title = I18N.tr("Webhook URL"), Placeholder = "https://discord.com/api/webhooks/...", Default = state.webhookUrl, Finished = true})
+		urlInput:OnChanged(function(value)
+			state.webhookUrl = tostringFn(value or ""):gsub("^%s+", ""):gsub("%s+$", "")
+			state.saveCredentials()
+			syncWebhook()
+		end)
+		toggle(webhookOwner, "AltWebhookOn", "Send Group Reports", nil, state.webhookOn, function(value)
+			state.webhookOn = not not value
+			state.saveCredentials()
+			syncWebhook()
+		end)
+		webhookOwner:AddSlider("AF_AltWebhookEvery", {Title = I18N.tr("Every"), Min = 1, Max = 60, Default = state.webhookEvery, Increment = 1, Suffix = " min", Finished = true, Callback = function(value)
+			state.webhookEvery = math.clamp(math.floor(tonumber(value) or 10), 1, 60)
+			state.saveCredentials()
+			syncWebhook()
+		end})
+		button(webhookOwner, "Send Test Report", nil, function()
+			state.webhookUrl = tostringFn(urlInput.Value or ""):gsub("^%s+", ""):gsub("%s+$", "")
+			AltControl.sendGroupReport(state, context)
+		end)
 		refreshMembers()
 		refreshProgress()
 	end
@@ -5710,7 +5826,8 @@ function AltControl.sendCommand(state, action, code)
 		if label then label:SetText(escape(I18N.tr("Select a user first"))) end
 		return
 	end
-	local msg = {type = "command", action = action, target = state.selected}
+	local target = state.isLeader and state.selected or state.username
+	local msg = {type = "command", action = action, target = target}
 	if code then msg.code = code end
 	state.sendTable(msg)
 end
@@ -5760,27 +5877,6 @@ function AltControl.sendGroupReport(state, context)
 	end
 end
 
-function AltControl.controls(context, state)
-	local owner = section(altTab, "Group Webhook")
-	local urlInput = owner:AddInput("AF_AltWebhookURL", {Title = I18N.tr("Webhook URL"), Placeholder = "https://discord.com/api/webhooks/...", Default = state.webhookUrl})
-	urlInput:OnChanged(function(value)
-		state.webhookUrl = tostringFn(value or ""):gsub("^%s+", ""):gsub("%s+$", "")
-		state.saveCredentials()
-	end)
-	toggle(owner, "AltWebhookOn", "Send Group Reports", nil, state.webhookOn, function(value)
-		state.webhookOn = not not value
-		state.saveCredentials()
-	end)
-	slider(owner, "AltWebhookEvery", "Every", 1, 60, state.webhookEvery, 0, " min", function(value)
-		state.webhookEvery = math.clamp(math.floor(tonumber(value) or 10), 1, 60)
-		state.saveCredentials()
-	end)
-	button(owner, "Send Test Report", nil, function()
-		state.webhookUrl = tostringFn(urlInput.Value or ""):gsub("^%s+", ""):gsub("%s+$", "")
-		AltControl.sendGroupReport(state, context)
-	end)
-end
-
 local farmState, _, farmApi, stopFarm = FarmRuntime.install(context)
 coinTab:AddGUI()
 local counterLabel = coinTab:AddLabel(I18N.tr("Players Online") .. ": 0")
@@ -5815,7 +5911,6 @@ CoinAura.controls(context, coinAura)
 local antiAfk, stopAntiAfk = AntiAFK.install(context)
 AntiAFK.controls(context, antiAfk)
 local altControl, stopAltControl = AltControl.install(context, farmApi)
-AltControl.controls(context, altControl)
 
 Window:AddSettingsTab({Title = I18N.tr("Configurations"), Icon = 9405931578})
 UbunLuaU:LoadAutoload()
